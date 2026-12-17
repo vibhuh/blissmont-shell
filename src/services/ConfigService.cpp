@@ -121,4 +121,10 @@ void ConfigService::setThemeMode(const QString& mode) {
     emit changed();
 }
 
+void ConfigService::setWeighingScaleEnabled(bool enabled) {
+    if (weighingScaleEnabled_ == enabled) return;  // idempotent — no churn on re-apply
+    weighingScaleEnabled_ = enabled;
+    emit changed();
+}
+
 }  // namespace blissmont::services

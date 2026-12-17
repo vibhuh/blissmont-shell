@@ -96,6 +96,29 @@ class ConfigService : public QObject {
     Q_PROPERTY(bool requireAuthDifferentShift READ requireAuthDifferentShift NOTIFY changed)
     Q_PROPERTY(bool requireAuthReopenCompleted READ requireAuthReopenCompleted NOTIFY changed)
     Q_PROPERTY(QVariantList shiftMasters READ shiftMasters NOTIFY changed)
+    // ── Weighing scale (tenant flag) ─────────────────────────────────────────────────
+    // Whether this tenant rings weighed goods off a counter scale. Gates the scale popup
+    // on the sale screen together with the item's own UOM — a till in a tenant with no
+    // scales must never see it, however the catalogue is tagged.
+    //
+    // NOT ON THE WIRE, IN ANY CONTRACT VERSION. TerminalConfig's newest additions are the
+    // v1.27.0 printer trio (tags 64-66), and v1.29.0 — the weighing-scale contract — adds
+    // ScaleReading and nothing else: no tenant flag, and no UOM on Product or CartLine.
+    // So this holds its OFF default on every build today and the popup cannot trigger.
+    //
+    // It is not an oversight at the other end either; it is the missing half. The engine's
+    // own scaleConfig says it in as many words: the serial port is device-local, but
+    // "whether a weighed line is allowed at all stays server-side" — and server-side is
+    // here. Closing it is the SAME four-step path auto_print_receipt already takes:
+    // TerminalConfig field (next free tag: 67) → PosEngineBridge's kConfigUpdated arm →
+    // Main.qml's onConfigUpdated → applyConfig. This property is the end of that path,
+    // already read by the QML gate.
+    //
+    // It belongs on the SERVER arm (configUpdated), not the device arm
+    // (deviceConfigUpdated): whether the tenant sells by weight is a tenant fact, not a
+    // per-till preference a cashier may flip. The port the scale hangs off is the device's;
+    // permission to sell by weight is not.
+    Q_PROPERTY(bool weighingScaleEnabled READ weighingScaleEnabled NOTIFY changed)
 
 public:
     explicit ConfigService(QObject* parent = nullptr);
@@ -130,6 +153,7 @@ public:
     [[nodiscard]] bool requireAuthDifferentShift() const { return requireAuthDifferentShift_; }
     [[nodiscard]] bool requireAuthReopenCompleted() const { return requireAuthReopenCompleted_; }
     [[nodiscard]] QVariantList shiftMasters() const { return shiftMasters_; }
+    [[nodiscard]] bool weighingScaleEnabled() const { return weighingScaleEnabled_; }
 
 public slots:
     // Device-local printer settings, from the bridge's deviceConfigUpdated signal.
@@ -169,6 +193,14 @@ public slots:
     // appearance setting / settings UI change the configured default. Idempotent.
     void setThemeMode(const QString& mode);
 
+    // Weighing-scale tenant flag. Kept OFF the wired ConfigUpdated arm for now for the
+    // same reason as setThemeMode above — applyConfig stays arity-matched to the bridge
+    // signal, so nothing here presumes a contract field that does not exist. This is the
+    // seam: it is what the kConfigUpdated arm will call once TerminalConfig carries the
+    // flag, and what a test (or a bench check against a real scale) drives meanwhile.
+    // Idempotent.
+    void setWeighingScaleEnabled(bool enabled);
+
 signals:
     void changed();
 
@@ -206,6 +238,10 @@ private:
     bool requireAuthDifferentShift_ = false;
     bool requireAuthReopenCompleted_ = false;
     QVariantList shiftMasters_;  // company shift definitions; non-empty only in SCHEDULED mode
+    // Weighing scale — OFF until a tenant flag actually says otherwise. Fail-closed: the
+    // cost of a missing prompt is a cashier typing a quantity; the cost of a wrong one is a
+    // modal dialog waiting on a scale that is not plugged in, on every weighed-looking line.
+    bool weighingScaleEnabled_ = false;
 };
 
 }  // namespace blissmont::services

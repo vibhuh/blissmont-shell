@@ -31,6 +31,10 @@ Item {
     property string catalogMode: "list"         // "list" | "grid" (Configuration-defaulted by SKU count)
     property string activeCategory: "All"
 
+    // A WEIGHED item was picked: the host must take a scale reading before the line exists.
+    // Raised instead of dispatching addLine — see pick() below.
+    signal requestWeighIn(var product)
+
     function focusSearch() { searchField.forceActiveFocus() }
     Component.onCompleted: {
         PosEngineBridge.listProducts()               // pull the device's real catalogue
@@ -69,8 +73,28 @@ Item {
         else PosEngineBridge.scanItem(t)
         searchField.text = ""
     }
+    // A pick normally dispatches AddLine(id, "1") — one of the thing, the engine resolves the
+    // line. A WEIGHED item has no "one of": its quantity IS the scale reading, so the host
+    // takes the reading FIRST and adds the line with the confirmed weight.
+    //
+    // Weigh-then-add, not add-then-correct: adding at qty 1 and fixing the quantity afterwards
+    // would put a wrong line total on the customer-facing bill for as long as the pan takes to
+    // settle, and leave a 1-unit line behind if the cashier cancels. The line simply does not
+    // exist until there is a weight to put on it.
+    //
+    // Both gates are the HOST's to satisfy (the tenant flag and the item's UOM category) —
+    // this only asks. p.isWeighed is the bridge's verdict on the catalogue row's UOM
+    // (core/Uom.hpp); it is false for every row until the contract carries a UOM at all.
     function pick(p) {
         if (!p || !p.id) return
+        if (ConfigService.weighingScaleEnabled && p.isWeighed === true) {
+            searchField.text = ""
+            // Return WITHOUT re-focusing the search field: the popup is modal and takes focus
+            // itself, so grabbing it back here would leave a dialog on screen whose Esc and
+            // Enter go to the field behind it.
+            panel.requestWeighIn(p)
+            return
+        }
         PosEngineBridge.addLine(p.id, "1")
         searchField.text = ""
         searchField.forceActiveFocus()

@@ -53,6 +53,48 @@ class PosEngineBridge : public QObject {
     Q_PROPERTY(QVariantList products READ products NOTIFY productsListed)
     Q_PROPERTY(bool connected READ connected NOTIFY connectionChanged)
 
+    // ── Weighing scale: the latest reading relayed by the engine ──────────────
+    // Mirrors terminal.v1.ScaleReading (contracts v1.29.0) field for field. One live
+    // reading, replaced in place — the engine pushes on CHANGE of the
+    // (weight, stable, connected) triple, never per serial frame, so this is state,
+    // not an event stream (no model, no history).
+    //
+    // scaleWeightGrams is a DECIMAL STRING in GRAMS, carrying the scale's own digits
+    // shifted into grams by the engine. A string because this value becomes a billed
+    // quantity and no float may round it (the house convention: qty_str, unit_price_str
+    // …) — and the engine's shift is decimal-point surgery on those digits for the same
+    // reason, so a kilogram scale's "0.270" arrives as exactly "270". Grams because that
+    // is the only unit the wire has: ScaleReading carries no unit field, the engine
+    // resolves the device's unit at the port (scale.weight_unit), and nothing converts
+    // downstream. Empty while the scale is disconnected: an unplugged scale and
+    // a tared one both read 0 g, and the contract refuses to let that ambiguity through
+    // the value.
+    //
+    // scaleStable is the ENGINE's verdict, resolved from whichever stability mode this
+    // device is configured for (a flag in the frame, or N identical frames — a per-vendor
+    // fork that belongs with the port). The shell must not re-derive it from a value that
+    // stopped moving, and must not let a weighed line be committed while it is false.
+    //
+    // scaleConnected is the SCALE's port, not the Session stream: it says the engine holds
+    // an open port. Distinct from `connected` above — a healthy stream can carry
+    // scaleConnected=false all day on a till with no scale.
+    //
+    // scaleReadingValid is the shell's own bit, not the contract's: has the engine ever
+    // said ANYTHING about a scale? False means no ScaleReading has arrived — the engine
+    // has no `scale` section enabled, or (see below) it has one and the pan simply has not
+    // moved since this shell attached. It is NOT the same as scaleConnected=false, which
+    // is a scale the engine is actively telling us about and cannot reach.
+    //
+    // KNOWN GAP (engine side, named upstream): ScaleReading is not in the engine's
+    // connect-time hydration set (CartUpdated / ShiftStateChanged / SyncStatusChanged are).
+    // A shell that attaches to an already-settled scale therefore sees NOTHING until the
+    // weight next changes. The popup says so rather than looking broken; the fix is a scale
+    // source in the engine's hydrate path, not a poll from here.
+    Q_PROPERTY(QString scaleWeightGrams READ scaleWeightGrams NOTIFY scaleReadingChanged)
+    Q_PROPERTY(bool scaleStable READ scaleStable NOTIFY scaleReadingChanged)
+    Q_PROPERTY(bool scaleConnected READ scaleConnected NOTIFY scaleReadingChanged)
+    Q_PROPERTY(bool scaleReadingValid READ scaleReadingValid NOTIFY scaleReadingChanged)
+
 public:
     explicit PosEngineBridge(QObject* parent = nullptr);
     ~PosEngineBridge() override;
@@ -67,6 +109,10 @@ public:
     [[nodiscard]] blissmont::models::OperatorModel* operators() const { return operators_; }
     [[nodiscard]] QVariantList products() const { return products_; }
     [[nodiscard]] bool connected() const { return connected_.load(std::memory_order_relaxed); }
+    [[nodiscard]] QString scaleWeightGrams() const { return scaleWeightGrams_; }
+    [[nodiscard]] bool scaleStable() const { return scaleStable_; }
+    [[nodiscard]] bool scaleConnected() const { return scaleConnected_; }
+    [[nodiscard]] bool scaleReadingValid() const { return scaleReadingValid_; }
 
     // ── UI -> engine (one per Command oneof; thin: build + write) ─────────────
     Q_INVOKABLE void connectToEngine(const QString& target = QStringLiteral("localhost:50080"));
@@ -160,8 +206,26 @@ public:
     // shell requests this when the product-search panel opens.
     Q_INVOKABLE void listProducts();
 
+    // ── Engine -> UI (not a Command; the stream's inbound half) ───────────────
+    // Fold one scale reading into the scale properties and notify. Called from
+    // applyEvent's ScaleReading arm, so it runs on the UI thread like every other
+    // event fold; it notifies only when a field actually changed, because a scale
+    // repeats the same reading many times a second while the pan is still.
+    //
+    // Public but deliberately NOT Q_INVOKABLE: the headless unit test drives the
+    // same path the stream drives, while QML can only READ the properties. A
+    // billed weight must come from the scale, and QML must have no way to forge
+    // one — the one thing this type must never let the view do.
+    void applyScaleReading(const QString& weightGrams, bool stable, bool scaleConnected);
+
 signals:
     void connectionChanged();
+    // The scale reading changed — weight, stability, or whether there is a scale at
+    // all. One notify for all four properties: they arrive together in a single
+    // ScaleReading and are never meaningful apart (a weight without its stable bit
+    // is not a billable figure), exactly as ConfigService's one `changed()` covers
+    // its whole snapshot.
+    void scaleReadingChanged();
     // received/change carry the settle-time tender (contracts v1.6.0) so the post-settle
     // confirmation binds to immutable values, not the live cart summary the engine resets.
     void orderSettled(const QString& receiptNo, bool provisional, const QString& total,
@@ -302,6 +366,16 @@ private:
     blissmont::models::HeldCartModel* heldCarts_;
     blissmont::models::OperatorModel* operators_;
     QVariantList products_;
+
+    // Scale reading. PLAIN members, not atomics: applyEvent (and so
+    // applyScaleReading) is already marshaled onto the UI thread by readLoop, so
+    // these are written and read on one thread only. `connected_` below is atomic
+    // because setConnected is called from the READER thread as well — the
+    // difference is the reason, not an inconsistency.
+    QString scaleWeightGrams_;
+    bool scaleStable_{false};
+    bool scaleConnected_{false};
+    bool scaleReadingValid_{false};
 
     std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<blissmont::terminal::v1::TerminalEngine::Stub> stub_;

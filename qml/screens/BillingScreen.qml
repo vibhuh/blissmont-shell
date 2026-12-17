@@ -55,6 +55,25 @@ Item {
         return qsTr("Ready · scan a barcode or search")
     }
 
+    // ── Weighing scale (the pending weigh-in) ────────────────────────────────────
+    // The item whose weight is being taken. It is NOT in the cart yet: a weighed line is
+    // created with the confirmed reading, never added at qty 1 and corrected after (see
+    // ProductSearchPanel.pick). Cleared on confirm and on cancel, so a cancelled weigh-in
+    // leaves the bill exactly as it was.
+    property string weighItemId: ""
+    property string weighItemName: ""
+    property string weighItemUom: ""
+    property bool weighItemPricedInGrams: false
+
+    function promptForWeight(itemId, itemName, uom, pricedInGrams) {
+        if (itemId === "") return
+        screen.weighItemId = itemId
+        screen.weighItemName = itemName
+        screen.weighItemUom = uom
+        screen.weighItemPricedInGrams = pricedInGrams
+        scalePopup.active = true
+    }
+
     function focusSearch() { screen.navState = "item" }  // re-entering home re-focuses search
     function openTasks() { actionBar.openTasks() }       // global-shortcut entry to the launcher
 
@@ -252,6 +271,8 @@ Item {
                 context: screen.navState
                 vm: vm
                 onNavigate: (context) => screen.navState = context
+                onWeighIn: (itemId, itemName, uom, pricedInGrams) =>
+                           screen.promptForWeight(itemId, itemName, uom, pricedInGrams)
             }
         }
 
@@ -286,6 +307,34 @@ Item {
         id: saleComplete
         anchors.fill: parent
         onDismissed: screen.focusSearch()
+    }
+
+    // ── Weighing-scale reading (weighed items) ───────────────────────────────────
+    // Screen-modal, not a right-panel takeover: the cart must not be edited while a weight is
+    // being taken, and the reading is the cashier's whole attention for those few seconds.
+    // Confirm creates the line with the reading as its quantity; cancel adds nothing.
+    ScaleWeightPopup {
+        id: scalePopup
+        itemName: screen.weighItemName
+        itemUom: screen.weighItemUom
+        itemPricedInGrams: screen.weighItemPricedInGrams
+        onConfirmed: (weightGrams) => {
+            // The string the scale sent, unchanged, as the line's quantity. VERBATIM is
+            // deliberate: the popup has already refused every case where grams are not this
+            // item's own unit, so there is nothing left here to convert — and converting a
+            // billed quantity in a QML handler is precisely what that refusal exists to
+            // avoid. The engine resolves and prices the line as it does for a scanned one.
+            PosEngineBridge.addLine(screen.weighItemId, weightGrams)
+            scalePopup.active = false
+            screen.weighItemId = ""
+            screen.focusSearch()
+        }
+        onCancelled: {
+            scalePopup.active = false
+            screen.weighItemId = ""
+            screen.notify(qsTr("Weighing cancelled — nothing added"))
+            screen.focusSearch()
+        }
     }
 
     // ── Full-screen cash-control workflow layer (UX §12) ─────────────────────────

@@ -7,6 +7,7 @@ qt_add_executable(shell_unit_tests
   unit/main.cpp
   unit/MoneyTest.cpp
   unit/FormatTest.cpp
+  unit/UomTest.cpp
   unit/CartLineModelTest.cpp
   unit/BillingViewModelTest.cpp
   unit/LookupControllerTest.cpp
@@ -18,7 +19,8 @@ qt_add_executable(shell_unit_tests
   unit/HeldCartModelTest.cpp
   unit/SuspendResumeViewModelTest.cpp
   unit/PayoutViewModelTest.cpp
-  unit/ConnectionServiceTest.cpp)
+  unit/ConnectionServiceTest.cpp
+  unit/ScaleReadingTest.cpp)
 target_link_libraries(shell_unit_tests PRIVATE shell GTest::gtest Qt6::Core Qt6::Test)
 add_test(NAME shell_unit_tests COMMAND shell_unit_tests)
 
