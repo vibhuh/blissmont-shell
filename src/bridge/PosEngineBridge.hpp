@@ -59,11 +59,14 @@ class PosEngineBridge : public QObject {
     // (weight, stable, connected) triple, never per serial frame, so this is state,
     // not an event stream (no model, no history).
     //
-    // scaleWeightGrams is a DECIMAL STRING in GRAMS, carrying the digits the scale
-    // reported. A string because this value becomes a billed quantity and no float may
-    // round it (the house convention: qty_str, unit_price_str …). Grams because that is
-    // the only unit the wire has — ScaleReading carries no unit field, and nothing in
-    // the engine converts. Empty while the scale is disconnected: an unplugged scale and
+    // scaleWeightGrams is a DECIMAL STRING in GRAMS, carrying the scale's own digits
+    // shifted into grams by the engine. A string because this value becomes a billed
+    // quantity and no float may round it (the house convention: qty_str, unit_price_str
+    // …) — and the engine's shift is decimal-point surgery on those digits for the same
+    // reason, so a kilogram scale's "0.270" arrives as exactly "270". Grams because that
+    // is the only unit the wire has: ScaleReading carries no unit field, the engine
+    // resolves the device's unit at the port (scale.weight_unit), and nothing converts
+    // downstream. Empty while the scale is disconnected: an unplugged scale and
     // a tared one both read 0 g, and the contract refuses to let that ambiguity through
     // the value.
     //

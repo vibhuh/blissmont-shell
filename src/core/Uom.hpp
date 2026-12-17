@@ -38,8 +38,9 @@ namespace blissmont::core {
 // quoted per gram, so a reading in grams is already its quantity.
 //
 // This exists because terminal.v1.ScaleReading carries weight_grams_str and NOTHING ELSE —
-// there is no unit on the wire, and no conversion anywhere in the engine ("the unit is taken
-// at face value ... nothing converts"). So a reading can be used as a line quantity verbatim
+// there is no unit on the wire. The engine resolves the DEVICE's unit at the port
+// (scale.weight_unit) and publishes grams; nothing converts downstream of that, so what
+// arrives is grams and only grams. A reading can be used as a line quantity verbatim
 // only for a gram-priced item; for a kilogram-priced one the same digits are a thousandfold
 // overcharge. Nothing in this shell converts either, deliberately — a weighed line's
 // quantity semantics are explicitly unbuilt upstream, and the UI is the wrong place to

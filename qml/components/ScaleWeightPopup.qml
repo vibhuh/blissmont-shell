@@ -23,7 +23,8 @@ import Blissmont.Shell
 //                       distinction and this must not collapse it back.
 //   · zero/blank      — an empty pan on a live scale is a real 0 g. It is not a sale.
 //   · wrong unit      — THE important one. ScaleReading carries weight_grams_str and no unit
-//                       field; nothing converts, in the engine or here. So the reading is a
+//                       field; the engine converts the device's unit to grams at the port and
+//                       nothing converts after that, here included. So the reading is a
 //                       quantity only for a GRAM-priced item; for a kilogram-priced one the
 //                       same digits are a thousandfold overcharge. This popup does NOT scale
 //                       it — a weighed line's quantity semantics are deliberately unbuilt

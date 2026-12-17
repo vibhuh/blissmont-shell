@@ -370,8 +370,9 @@ void PosEngineBridge::applyEvent(const Event& evt) {
                 const QString uom;  // = QString::fromStdString(p.uom_code());
                 row["uom"] = uom;
                 row["isWeighed"] = blissmont::core::isWeighedUom(uom);
-                // Whether a reading in GRAMS is already this item's quantity. The scale
-                // reports grams and nothing converts — not in the engine, not here — so a
+                // Whether a reading in GRAMS is already this item's quantity. The wire
+                // carries grams — the engine resolves the device's own unit at the port
+                // and nothing converts downstream of that, here least of all — so a
                 // kilogram-priced item's reading cannot be billed as typed. The popup
                 // refuses that case rather than scaling it (see ScaleWeightPopup).
                 row["isPricedInGrams"] = blissmont::core::isGramUom(uom);
@@ -381,31 +382,26 @@ void PosEngineBridge::applyEvent(const Event& evt) {
             emit productsListed();
             break;
         }
-        // ── Weighing scale (contracts v1.29.0 — TAG NOT PUBLISHED) ────────────
-        // The reading arrives here, as its own arm of the Event oneof, and folds into
-        // the scale properties exactly like every other engine push. The fold itself is
-        // written and tested (applyScaleReading, ScaleReadingTest); only the decode is
-        // pending, and it is pending on a PUBLISH, not on a design:
+        // ── Weighing scale (contracts v1.29.0) ────────────────────────────────
+        // The reading arrives as its own arm of the Event oneof and folds into the
+        // scale properties exactly like every other engine push. Field names are the
+        // CONTRACT's, read off v1.29.0 — ScaleReading { weight_grams_str = 1;
+        // stable = 2; connected = 3; } at Event tag 25, additive over v1.28.0.
         //
-        //   terminal.v1 v1.29.0 defines Event.scale_reading (tag 25) + message
-        //   ScaleReading { weight_grams_str = 1; stable = 2; connected = 3; }, additive
-        //   over v1.28.0. That commit and tag exist, but only locally, on
-        //   feat/v1.29.0-scale-reading — `git ls-remote --tags origin` on the contracts
-        //   submodule shows v1.28.0 as the newest published tag. Moving this repo's
-        //   submodule pin to an unpushed commit would break every clone and CI, so the
-        //   pin stays at v1.28.0 and the decode stays here, as the four lines the publish
-        //   turns on:
-        //
-        //     case E::kScaleReading:
-        //         applyScaleReading(
-        //             QString::fromStdString(evt.scale_reading().weight_grams_str()),
-        //             evt.scale_reading().stable(),
-        //             evt.scale_reading().connected());
-        //         break;
-        //
-        // Field names are the CONTRACT's, read off v1.29.0 — not guessed. To land this:
-        // push the tag, `git -C third_party/blissmont-contracts fetch --tags && checkout
-        // v1.29.0`, regenerate, uncomment.
+        // The weight is NOT re-parsed, re-derived or re-rendered here: the string the
+        // engine sent is the string that reaches the popup and, from there, AddLine.
+        // It is already in GRAMS. The engine converts from the scale's OWN unit
+        // (scale.weight_unit — the Athira on the counter streams kilograms, measured on
+        // the device 2026-12-17) by a decimal-point shift before publishing, so "0.270"
+        // off the port arrives here as exactly "270". The shell must never apply a
+        // factor of its own: two converters in one path is how a 270 g purchase gets
+        // billed as 270 kg, and the unit lives with the port, not with the view.
+        case E::kScaleReading:
+            applyScaleReading(
+                QString::fromStdString(evt.scale_reading().weight_grams_str()),
+                evt.scale_reading().stable(),
+                evt.scale_reading().connected());
+            break;
         default:
             break;  // events filled in as panels land
     }

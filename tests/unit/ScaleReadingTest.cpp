@@ -1,11 +1,17 @@
 // tests/unit/ScaleReadingTest.cpp — the bridge's scale-reading fold, headless.
 //
-// PosEngineBridge::applyScaleReading is the UI-thread half of the scale path: the decode from
-// the Session stream calls it, the popup binds to what it sets. The decode cannot be compiled
-// in yet — terminal.v1 v1.29.0 defines Event.scale_reading but its tag is unpublished, so this
-// repo's submodule still pins v1.28.0 (see the arm in applyEvent) — so this drives the fold
-// directly, which is exactly why applyScaleReading is a public method and not buried in the
-// switch. It mirrors ScaleReading{weight_grams_str, stable, connected} field for field.
+// PosEngineBridge::applyScaleReading is the UI-thread half of the scale path: applyEvent's
+// kScaleReading arm decodes the wire message and calls it, the popup binds to what it sets.
+// This drives the fold DIRECTLY — which is exactly why applyScaleReading is a public method
+// and not buried in the switch — so the assertions below are about the fold, not the decode.
+// It mirrors ScaleReading{weight_grams_str, stable, connected} field for field.
+//
+// The decode arm itself (contracts v1.29.0, pinned since the tag was published) is not
+// covered here, the same as every other arm of applyEvent: the bridge keeps applyEvent
+// private, and widening it for one arm would be a wider C++ surface bought for one test.
+// What that leaves unproven is a stable/connected swap, which compiles clean. It is read
+// off the contract (field numbers 1/2/3, argument order matching applyScaleReading) and
+// still owes a run against a live scale — it is not asserted anywhere in this suite.
 //
 // What is worth pinning here is not "the setter sets" but the things a BILLED quantity depends
 // on:

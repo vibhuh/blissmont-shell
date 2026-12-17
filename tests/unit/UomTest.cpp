@@ -84,8 +84,9 @@ TEST(Uom, AmbiguousSingleLetterTonneIsExcluded) {
 }
 
 // ── isGramUom — "is a reading in grams already this item's quantity?" ─────────────────────
-// The scale reports grams and nothing converts, at either end. So this predicate is the only
-// thing standing between a kilogram-priced item and a thousandfold overcharge: the popup
+// The wire carries grams — the engine converts the device's unit at the port — and nothing
+// converts after that, at either end. So this predicate is the only thing standing between
+// a kilogram-priced item and a thousandfold overcharge: the popup
 // refuses what it says no to. It is a NARROWER question than isWeighedUom — every gram unit
 // is a mass unit, but a mass unit is usually not a gram.
 
