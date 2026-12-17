@@ -1,6 +1,8 @@
 // bridge/PosEngineBridge.cpp — see PosEngineBridge.hpp.
 #include "bridge/PosEngineBridge.hpp"
 
+#include "core/Uom.hpp"
+
 #include <QDebug>
 #include <QMetaObject>
 #include <QVariantMap>
@@ -25,9 +27,38 @@ PosEngineBridge::~PosEngineBridge() { disconnectFromEngine(); }
 void PosEngineBridge::setConnected(bool value) {
     if (connected_.exchange(value, std::memory_order_relaxed) != value) {
         // Hop to the UI thread for the notify (we may be on the reader thread).
-        QMetaObject::invokeMethod(this, [this] { emit connectionChanged(); },
-                                  Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, value] {
+            // A scale reading outlives the stream that produced it by nothing: once
+            // the Session drops, the pan can be emptied, reloaded or the scale
+            // unplugged and no event will say so. Invalidate it here so the popup
+            // falls back to "waiting for scale" instead of offering a stale weight
+            // the cashier could still confirm onto a bill.
+            if (!value && scaleReadingValid_) {
+                scaleReadingValid_ = false;
+                emit scaleReadingChanged();
+            }
+            emit connectionChanged();
+        }, Qt::QueuedConnection);
     }
+}
+
+// One scale reading folded into the scale properties. UI thread (applyEvent is
+// marshaled there by readLoop), so no locking and a direct emit — unlike
+// setConnected above, which hops threads for its notify.
+//
+// Notifies only on a real change: a counter scale repeats the same reading many
+// times a second while the pan is still, and every redundant notify re-evaluates
+// every binding on the popup (the big weight, the stability indicator, the confirm
+// button's enablement) for no new information.
+void PosEngineBridge::applyScaleReading(const QString& weightGrams, bool stable,
+                                        bool scaleConnected) {
+    const bool changed = !scaleReadingValid_ || weightGrams != scaleWeightGrams_ ||
+                         stable != scaleStable_ || scaleConnected != scaleConnected_;
+    scaleWeightGrams_ = weightGrams;
+    scaleStable_ = stable;
+    scaleConnected_ = scaleConnected;
+    scaleReadingValid_ = true;
+    if (changed) emit scaleReadingChanged();
 }
 
 void PosEngineBridge::connectToEngine(const QString& target) {
@@ -324,12 +355,57 @@ void PosEngineBridge::applyEvent(const Event& evt) {
                 row["hsn"] = QString::fromStdString(p.hsn());
                 row["gst"] = QString::number(taxRate * 100.0, 'g', 4); // "18"
                 row["category"] = QStringLiteral("All"); // no category on the device cache (yet)
+                // UOM — the unit the item is sold in, and the one verdict the sale
+                // screen needs from it: weighed or counted (core/Uom.hpp). A weighed
+                // item is rung off the counter scale, so ProductSearchPanel prompts
+                // for a reading instead of adding the line at qty 1.
+                //
+                // NOT ON THE WIRE YET. terminal.v1.Product carries no UOM at all (it
+                // is item_id/name/sku/barcode/price/tax/hsn, full stop), so this
+                // resolves empty and isWeighed is false for every row — the scale
+                // popup cannot trigger on this build. The code exists one layer up in
+                // pos.v1.ProductCacheItem.uom_code; closing this means projecting it
+                // onto terminal.v1.Product (next free tag: 8) and reading it here.
+                // Same shape as `category` above, same honest "(yet)".
+                const QString uom;  // = QString::fromStdString(p.uom_code());
+                row["uom"] = uom;
+                row["isWeighed"] = blissmont::core::isWeighedUom(uom);
+                // Whether a reading in GRAMS is already this item's quantity. The scale
+                // reports grams and nothing converts — not in the engine, not here — so a
+                // kilogram-priced item's reading cannot be billed as typed. The popup
+                // refuses that case rather than scaling it (see ScaleWeightPopup).
+                row["isPricedInGrams"] = blissmont::core::isGramUom(uom);
                 rows.push_back(row);
             }
             products_ = std::move(rows);
             emit productsListed();
             break;
         }
+        // ── Weighing scale (contracts v1.29.0 — TAG NOT PUBLISHED) ────────────
+        // The reading arrives here, as its own arm of the Event oneof, and folds into
+        // the scale properties exactly like every other engine push. The fold itself is
+        // written and tested (applyScaleReading, ScaleReadingTest); only the decode is
+        // pending, and it is pending on a PUBLISH, not on a design:
+        //
+        //   terminal.v1 v1.29.0 defines Event.scale_reading (tag 25) + message
+        //   ScaleReading { weight_grams_str = 1; stable = 2; connected = 3; }, additive
+        //   over v1.28.0. That commit and tag exist, but only locally, on
+        //   feat/v1.29.0-scale-reading — `git ls-remote --tags origin` on the contracts
+        //   submodule shows v1.28.0 as the newest published tag. Moving this repo's
+        //   submodule pin to an unpushed commit would break every clone and CI, so the
+        //   pin stays at v1.28.0 and the decode stays here, as the four lines the publish
+        //   turns on:
+        //
+        //     case E::kScaleReading:
+        //         applyScaleReading(
+        //             QString::fromStdString(evt.scale_reading().weight_grams_str()),
+        //             evt.scale_reading().stable(),
+        //             evt.scale_reading().connected());
+        //         break;
+        //
+        // Field names are the CONTRACT's, read off v1.29.0 — not guessed. To land this:
+        // push the tag, `git -C third_party/blissmont-contracts fetch --tags && checkout
+        // v1.29.0`, regenerate, uncomment.
         default:
             break;  // events filled in as panels land
     }

@@ -13,6 +13,10 @@ Rectangle {
     // A loaded panel asks the host to switch context (e.g. history → return seam, or a
     // takeover restoring the "item" home-state).
     signal navigate(string context)
+    // A weighed item was picked in the search home-state: relayed to the host, which owns the
+    // scale popup and issues AddLine with the confirmed weight. Relayed rather than handled
+    // here because the popup is screen-modal (it covers the cart too), not panel-scoped.
+    signal weighIn(string itemId, string itemName, string uom, bool pricedInGrams)
 
     color: Theme.surface
     radius: Theme.radius
@@ -23,7 +27,12 @@ Rectangle {
         anchors.fill: parent
         active: panel.context === "item"
         visible: active
-        sourceComponent: ProductSearchPanel { vm: panel.vm }
+        sourceComponent: ProductSearchPanel {
+            vm: panel.vm
+            onRequestWeighIn: (product) => panel.weighIn(product.id, product.name,
+                                                         product.uom || "",
+                                                         product.isPricedInGrams === true)
+        }
     }
 
     Loader {

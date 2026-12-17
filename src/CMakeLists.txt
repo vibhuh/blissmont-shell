@@ -15,6 +15,7 @@ blissmont_add_proto_library(shell_proto
 qt_add_library(shell STATIC
   core/Money.cpp            core/Money.hpp
   core/Format.cpp           core/Format.hpp
+  core/Uom.cpp              core/Uom.hpp
   core/Result.hpp
   bridge/PosEngineBridge.cpp        bridge/PosEngineBridge.hpp
   models/CartLineModel.cpp          models/CartLineModel.hpp
@@ -91,6 +92,7 @@ set(SHELL_QML_FILES
   components/TasksMenu.qml
   components/SaleCompleteOverlay.qml
   components/SupervisorAuthDialog.qml
+  components/ScaleWeightPopup.qml
   components/TotalsBlock.qml
   components/CustomerBlock.qml
   theme/Theme.qml)
@@ -138,6 +140,7 @@ qt_add_qml_module(shell
     ${CMAKE_SOURCE_DIR}/qml/components/TasksMenu.qml
     ${CMAKE_SOURCE_DIR}/qml/components/SaleCompleteOverlay.qml
     ${CMAKE_SOURCE_DIR}/qml/components/SupervisorAuthDialog.qml
+    ${CMAKE_SOURCE_DIR}/qml/components/ScaleWeightPopup.qml
     ${CMAKE_SOURCE_DIR}/qml/components/TotalsBlock.qml
     ${CMAKE_SOURCE_DIR}/qml/components/CustomerBlock.qml
     ${CMAKE_SOURCE_DIR}/qml/theme/Theme.qml
