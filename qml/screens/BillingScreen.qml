@@ -62,15 +62,11 @@ Item {
     // leaves the bill exactly as it was.
     property string weighItemId: ""
     property string weighItemName: ""
-    property string weighItemUom: ""
-    property bool weighItemPricedInGrams: false
 
-    function promptForWeight(itemId, itemName, uom, pricedInGrams) {
+    function promptForWeight(itemId, itemName) {
         if (itemId === "") return
         screen.weighItemId = itemId
         screen.weighItemName = itemName
-        screen.weighItemUom = uom
-        screen.weighItemPricedInGrams = pricedInGrams
         scalePopup.active = true
     }
 
@@ -271,8 +267,7 @@ Item {
                 context: screen.navState
                 vm: vm
                 onNavigate: (context) => screen.navState = context
-                onWeighIn: (itemId, itemName, uom, pricedInGrams) =>
-                           screen.promptForWeight(itemId, itemName, uom, pricedInGrams)
+                onWeighIn: (itemId, itemName) => screen.promptForWeight(itemId, itemName)
             }
         }
 
@@ -316,15 +311,12 @@ Item {
     ScaleWeightPopup {
         id: scalePopup
         itemName: screen.weighItemName
-        itemUom: screen.weighItemUom
-        itemPricedInGrams: screen.weighItemPricedInGrams
         onConfirmed: (weightGrams) => {
-            // The string the scale sent, unchanged, as the line's quantity. VERBATIM is
-            // deliberate: the popup has already refused every case where grams are not this
-            // item's own unit, so there is nothing left here to convert — and converting a
-            // billed quantity in a QML handler is precisely what that refusal exists to
-            // avoid. The engine resolves and prices the line as it does for a scanned one.
-            PosEngineBridge.addLine(screen.weighItemId, weightGrams)
+            // Raw grams off the scale, unconverted — the ENGINE turns this into the item's
+            // billed quantity (contracts v1.31.0, AddWeighedLine), using its synced UOM
+            // factor. Never converted here: a billed quantity is the last thing a QML
+            // handler should start computing.
+            PosEngineBridge.addWeighedLine(screen.weighItemId, weightGrams)
             scalePopup.active = false
             screen.weighItemId = ""
             screen.focusSearch()
