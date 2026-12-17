@@ -360,14 +360,11 @@ void PosEngineBridge::applyEvent(const Event& evt) {
                 // item is rung off the counter scale, so ProductSearchPanel prompts
                 // for a reading instead of adding the line at qty 1.
                 //
-                // NOT ON THE WIRE YET. terminal.v1.Product carries no UOM at all (it
-                // is item_id/name/sku/barcode/price/tax/hsn, full stop), so this
-                // resolves empty and isWeighed is false for every row — the scale
-                // popup cannot trigger on this build. The code exists one layer up in
-                // pos.v1.ProductCacheItem.uom_code; closing this means projecting it
-                // onto terminal.v1.Product (next free tag: 8) and reading it here.
-                // Same shape as `category` above, same honest "(yet)".
-                const QString uom;  // = QString::fromStdString(p.uom_code());
+                // terminal.v1.Product.uom_code (field 8, contracts v1.30.0) carries
+                // this across from pos.v1.ProductCacheItem.uom_code via the engine's
+                // handleListProducts mapper; empty means the item has no sales UOM
+                // set (treated as a non-weighed, whole-unit product).
+                const QString uom = QString::fromStdString(p.uom_code());
                 row["uom"] = uom;
                 row["isWeighed"] = blissmont::core::isWeighedUom(uom);
                 // Whether a reading in GRAMS is already this item's quantity. The wire
