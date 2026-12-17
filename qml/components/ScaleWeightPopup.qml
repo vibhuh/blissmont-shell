@@ -10,11 +10,16 @@ import Blissmont.Shell
 //
 // It is a PURE VIEW over PosEngineBridge's live scale properties (terminal.v1.ScaleReading,
 // contracts v1.29.0) — it renders the reading and raises `confirmed(weightGrams)`; the host
-// issues the command, exactly as SupervisorAuthDialog collects an attestation and lets the
-// owning workflow re-issue. Nothing here computes, converts or rounds a weight: the string the
-// engine sent is the string that goes back, because that string becomes a billed quantity.
+// dispatches PosEngineBridge.addWeighedLine(itemId, weightGrams) (contracts v1.31.0), exactly
+// as SupervisorAuthDialog collects an attestation and lets the owning workflow re-issue.
+// Nothing here computes, converts or rounds a weight: the raw grams the engine sent is the
+// raw grams that go back — the ENGINE converts grams into the item's billed quantity (its
+// synced UOM factor, same ownership as the scale's own device-unit conversion), never this
+// QML binding. This popup used to also refuse a kilogram-priced (or any non-gram) item
+// outright, because AddLine's qty_str was being reused verbatim for the grams — that
+// refusal is gone now that AddWeighedLine exists to do the conversion properly.
 //
-// ── What it refuses to do, and why each refusal is load-bearing ───────────────
+// ── What it still refuses to do, and why each refusal is load-bearing ────────
 //   · not settled     — `stable` is the ENGINE's verdict, resolved from this device's
 //                       configured stability mode. Never re-derived here from a number that
 //                       stopped moving: a drifting pan reads low and the shop eats it.
@@ -22,16 +27,6 @@ import Blissmont.Shell
 //                       scale and a tared one both read 0 g, so the contract carries the
 //                       distinction and this must not collapse it back.
 //   · zero/blank      — an empty pan on a live scale is a real 0 g. It is not a sale.
-//   · wrong unit      — THE important one. ScaleReading carries weight_grams_str and no unit
-//                       field; the engine converts the device's unit to grams at the port and
-//                       nothing converts after that, here included. So the reading is a
-//                       quantity only for a GRAM-priced item; for a kilogram-priced one the
-//                       same digits are a thousandfold overcharge. This popup does NOT scale
-//                       it — a weighed line's quantity semantics are deliberately unbuilt
-//                       upstream ("no weighed-line command"), and a billed quantity is the
-//                       last thing a QML binding should start inventing. It blocks and says
-//                       which unit it saw, so the gap surfaces at the counter as a refusal
-//                       rather than on the customer's bill as a number.
 // The indicator exists so a disabled button is never a mystery: it always states the reason.
 Item {
     id: popup
@@ -46,12 +41,6 @@ Item {
     property bool active: false
     // Display context for the item being weighed.
     property string itemName: ""
-    // The UOM the item is PRICED in, and whether that unit is the gram the scale reports.
-    // Both come from the catalogue row (PosEngineBridge.products). Empty/false is the state on
-    // every build today — terminal.v1.Product carries no UOM at all — so `itemUom === ""` means
-    // UNKNOWN, not "not grams", and the unit gate below treats the two differently.
-    property string itemUom: ""
-    property bool itemPricedInGrams: false
 
     // The confirmed reading, verbatim, in grams. The host turns it into the line's quantity.
     signal confirmed(string weightGrams)
@@ -66,20 +55,14 @@ Item {
 
     readonly property real gramsValue: parseFloat(popup.grams)
     readonly property bool positive: !isNaN(popup.gramsValue) && popup.gramsValue > 0
-    // A known unit that is NOT the gram the scale reports — the one case that must never be
-    // billed as typed. An UNKNOWN unit (itemUom empty) is an absence, not a mismatch: it
-    // cannot be checked, so it does not block.
-    readonly property bool wrongUnit: popup.itemUom !== "" && !popup.itemPricedInGrams
 
     readonly property bool canUse: popup.streamUp && popup.everReported && popup.scaleUp
-                                   && popup.stable && popup.positive && !popup.wrongUnit
+                                   && popup.stable && popup.positive
 
     // One line that always says why the reading is or is not usable — the indicator and the
     // disabled confirm button read from the same verdict, so they can never disagree.
     readonly property string stateText: {
         if (!popup.streamUp)     return qsTr("No engine connection — scale unavailable")
-        if (popup.wrongUnit)     return qsTr("Scale reads grams, item is priced per %1 — cannot use")
-                                             .arg(popup.itemUom)
         // Nothing heard at all. The engine does not push a reading when a shell attaches
         // (hydration gap, named upstream), so on a healthy till with a settled scale this is
         // what the cashier sees first — and the fix from their side is to move the pan.
@@ -90,7 +73,7 @@ Item {
         return qsTr("Stable")
     }
     readonly property color stateColor: {
-        if (!popup.streamUp || popup.wrongUnit || (popup.everReported && !popup.scaleUp))
+        if (!popup.streamUp || (popup.everReported && !popup.scaleUp))
             return Theme.danger
         if (!popup.everReported || !popup.stable || !popup.positive) return Theme.warn
         return Theme.ok

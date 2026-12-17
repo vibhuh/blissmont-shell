@@ -14,9 +14,9 @@ Rectangle {
     // takeover restoring the "item" home-state).
     signal navigate(string context)
     // A weighed item was picked in the search home-state: relayed to the host, which owns the
-    // scale popup and issues AddLine with the confirmed weight. Relayed rather than handled
-    // here because the popup is screen-modal (it covers the cart too), not panel-scoped.
-    signal weighIn(string itemId, string itemName, string uom, bool pricedInGrams)
+    // scale popup and issues AddWeighedLine with the confirmed weight. Relayed rather than
+    // handled here because the popup is screen-modal (it covers the cart too), not panel-scoped.
+    signal weighIn(string itemId, string itemName)
 
     color: Theme.surface
     radius: Theme.radius
@@ -29,9 +29,7 @@ Rectangle {
         visible: active
         sourceComponent: ProductSearchPanel {
             vm: panel.vm
-            onRequestWeighIn: (product) => panel.weighIn(product.id, product.name,
-                                                         product.uom || "",
-                                                         product.isPricedInGrams === true)
+            onRequestWeighIn: (product) => panel.weighIn(product.id, product.name)
         }
     }
 

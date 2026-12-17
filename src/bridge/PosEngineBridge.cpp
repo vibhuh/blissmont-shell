@@ -419,6 +419,20 @@ void PosEngineBridge::addLine(const QString& itemId, const QString& qty) {
     writeCommand(std::move(cmd));
 }
 
+// A weighed line's quantity is NOT yet in the item's sales unit — it is the raw
+// weight_grams_str off the scale (terminal.v1.ScaleReading, always grams). The
+// engine converts grams -> sales-unit quantity using the item's synced UOM
+// factor (contracts v1.31.0) and posts the line exactly as addLine would.
+// Replaces the earlier addLine(itemId, weightGrams) reuse, which only billed
+// correctly for a gram-priced item.
+void PosEngineBridge::addWeighedLine(const QString& itemId, const QString& weightGrams) {
+    Command cmd;
+    auto* m = cmd.mutable_add_weighed_line();
+    m->set_item_id(itemId.toStdString());
+    m->set_weight_grams_str(weightGrams.toStdString());
+    writeCommand(std::move(cmd));
+}
+
 void PosEngineBridge::setQty(int lineNo, const QString& qty) {
     Command cmd;
     auto* m = cmd.mutable_set_qty();

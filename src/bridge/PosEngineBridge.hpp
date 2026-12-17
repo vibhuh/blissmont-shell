@@ -120,6 +120,7 @@ public:
 
     Q_INVOKABLE void scanItem(const QString& barcode);
     Q_INVOKABLE void addLine(const QString& itemId, const QString& qty);
+    Q_INVOKABLE void addWeighedLine(const QString& itemId, const QString& weightGrams);
     Q_INVOKABLE void setQty(int lineNo, const QString& qty);
     Q_INVOKABLE void setLineDiscount(int lineNo, const QString& discount);
     // Per-line unit-price override (proto set_price_override, tag 5) — exposed for the
