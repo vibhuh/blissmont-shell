@@ -22,6 +22,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 
 namespace blissmont::services {
 
@@ -96,29 +97,39 @@ class ConfigService : public QObject {
     Q_PROPERTY(bool requireAuthDifferentShift READ requireAuthDifferentShift NOTIFY changed)
     Q_PROPERTY(bool requireAuthReopenCompleted READ requireAuthReopenCompleted NOTIFY changed)
     Q_PROPERTY(QVariantList shiftMasters READ shiftMasters NOTIFY changed)
-    // ── Weighing scale (tenant flag) ─────────────────────────────────────────────────
-    // Whether this tenant rings weighed goods off a counter scale. Gates the scale popup
-    // on the sale screen together with the item's own UOM — a till in a tenant with no
-    // scales must never see it, however the catalogue is tagged.
+    // ── Weighing scale — DEVICE-LOCAL (contracts v1.32.0) ────────────────────────────
+    // scaleEnabled gates the weighed-item prompt on the sale screen, together with the
+    // item's own UOM. It is the engine's own `scale.enabled` — whether a scale is wired
+    // to THIS box and switched on — relayed on the device arm (deviceConfigUpdated), not
+    // the server arm.
     //
-    // NOT ON THE WIRE, IN ANY CONTRACT VERSION. TerminalConfig's newest additions are the
-    // v1.27.0 printer trio (tags 64-66), and v1.29.0 — the weighing-scale contract — adds
-    // ScaleReading and nothing else: no tenant flag, and no UOM on Product or CartLine.
-    // So this holds its OFF default on every build today and the popup cannot trigger.
+    // It REPLACES a `weighingScaleEnabled` tenant flag that this file used to describe at
+    // length as "the missing half", waiting on a TerminalConfig field at tag 67. That
+    // analysis was wrong in a way worth recording, because the wrong half nearly got
+    // built: the question the gate has to answer is "can this till weigh?", and a tenant
+    // flag cannot answer it. A tenant that sells by weight still has back-office tills
+    // with no scale; a tenant flag would open a modal on every one of them. Meanwhile the
+    // flag was never on the wire in any version, so it held its OFF default on every
+    // build and the popup could not trigger at all — the walkthrough was unblocked by
+    // editing the default to `true` in a local working copy, which is exactly the shape
+    // of a control that was never really there.
     //
-    // It is not an oversight at the other end either; it is the missing half. The engine's
-    // own scaleConfig says it in as many words: the serial port is device-local, but
-    // "whether a weighed line is allowed at all stays server-side" — and server-side is
-    // here. Closing it is the SAME four-step path auto_print_receipt already takes:
-    // TerminalConfig field (next free tag: 67) → PosEngineBridge's kConfigUpdated arm →
-    // Main.qml's onConfigUpdated → applyConfig. This property is the end of that path,
-    // already read by the QML gate.
-    //
-    // It belongs on the SERVER arm (configUpdated), not the device arm
-    // (deviceConfigUpdated): whether the tenant sells by weight is a tenant fact, not a
-    // per-till preference a cashier may flip. The port the scale hangs off is the device's;
-    // permission to sell by weight is not.
-    Q_PROPERTY(bool weighingScaleEnabled READ weighingScaleEnabled NOTIFY changed)
+    // Device-local also makes the gate self-evidently correct: the scale is enabled in
+    // the very screen that configures the port it is on, and the live reading beside that
+    // switch proves it works. Permission to sell by weight, if it is ever a tenant
+    // concern, is a catalogue/pricing question and not this flag.
+    Q_PROPERTY(bool scaleEnabled READ scaleEnabled NOTIFY changed)
+    // The EFFECTIVE scale configuration the engine's reader is running on, as a
+    // QVariantMap with PosEngineBridge::setScaleConfig's keys. One shape for the read and
+    // the write, so the settings form sends back exactly what it was shown; see that
+    // method. Empty until the first device-config event lands.
+    Q_PROPERTY(QVariantMap scaleSettings READ scaleSettings NOTIFY changed)
+    // Whether the engine holds a REAL print transport, or the logging stub a box with no
+    // printer configured gets (contracts v1.32.0). The settings screen reads this to show
+    // its printer section as unavailable rather than offering a paper width and a device
+    // picker that cannot apply — the same honesty the read-only company-config note below
+    // has always had, applied to controls instead of prose.
+    Q_PROPERTY(bool printerEnabled READ printerEnabled NOTIFY changed)
 
 public:
     explicit ConfigService(QObject* parent = nullptr);
@@ -153,14 +164,19 @@ public:
     [[nodiscard]] bool requireAuthDifferentShift() const { return requireAuthDifferentShift_; }
     [[nodiscard]] bool requireAuthReopenCompleted() const { return requireAuthReopenCompleted_; }
     [[nodiscard]] QVariantList shiftMasters() const { return shiftMasters_; }
-    [[nodiscard]] bool weighingScaleEnabled() const { return weighingScaleEnabled_; }
+    [[nodiscard]] bool scaleEnabled() const { return scaleEnabled_; }
+    [[nodiscard]] QVariantMap scaleSettings() const { return scaleSettings_; }
+    [[nodiscard]] bool printerEnabled() const { return printerEnabled_; }
 
 public slots:
     // Device-local printer settings, from the bridge's deviceConfigUpdated signal.
     // A slot, not a plain method — QML can only call slots and Q_INVOKABLEs.
     // copies and printerDevice added in v1.27.0.
+    // printerEnabled and scale added in v1.32.0 — see those properties.
     void applyDeviceConfig(int paperWidthMm, bool autoPrintReceipt,
-                           int copies = 0, const QString& printerDevice = QString());
+                           int copies = 0, const QString& printerDevice = QString(),
+                           bool printerEnabled = false,
+                           const QVariantMap& scale = QVariantMap());
     // Hydrate from an engine ConfigUpdated event (relayed by PosEngineBridge, wired
     // in QML). Idempotent: re-applying the same values is a no-op; this is what makes
     // reconnect rehydration cheap (the engine re-pushes config on every (re)connect).
@@ -192,14 +208,6 @@ public slots:
     // change). Theme.qml binds its initial mode to themeMode; this slot lets a future
     // appearance setting / settings UI change the configured default. Idempotent.
     void setThemeMode(const QString& mode);
-
-    // Weighing-scale tenant flag. Kept OFF the wired ConfigUpdated arm for now for the
-    // same reason as setThemeMode above — applyConfig stays arity-matched to the bridge
-    // signal, so nothing here presumes a contract field that does not exist. This is the
-    // seam: it is what the kConfigUpdated arm will call once TerminalConfig carries the
-    // flag, and what a test (or a bench check against a real scale) drives meanwhile.
-    // Idempotent.
-    void setWeighingScaleEnabled(bool enabled);
 
 signals:
     void changed();
@@ -238,10 +246,15 @@ private:
     bool requireAuthDifferentShift_ = false;
     bool requireAuthReopenCompleted_ = false;
     QVariantList shiftMasters_;  // company shift definitions; non-empty only in SCHEDULED mode
-    // Weighing scale — OFF until a tenant flag actually says otherwise. Fail-closed: the
-    // cost of a missing prompt is a cashier typing a quantity; the cost of a wrong one is a
-    // modal dialog waiting on a scale that is not plugged in, on every weighed-looking line.
-    bool weighingScaleEnabled_ = false;
+    // Weighing scale — OFF until the engine says this till has one and it is on. Fail-closed:
+    // the cost of a missing prompt is a cashier typing a quantity; the cost of a wrong one is
+    // a modal dialog waiting on a scale that is not plugged in, on every weighed-looking line.
+    bool scaleEnabled_ = false;
+    QVariantMap scaleSettings_;  // effective scale config; empty pre-hydration
+    // Printer transport — assumed ABSENT until the engine says otherwise, for the same
+    // fail-closed reason: a settings screen that offers printer controls before it knows
+    // there is a printer is offering controls that may do nothing.
+    bool printerEnabled_ = false;
 };
 
 }  // namespace blissmont::services

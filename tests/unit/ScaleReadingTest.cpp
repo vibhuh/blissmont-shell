@@ -139,3 +139,93 @@ TEST(ScaleReading, ConnectedFlagAloneNotifies) {
     EXPECT_EQ(spy.count(), 1);
     EXPECT_TRUE(bridge.scaleConnected());
 }
+
+// ── Fault text (contracts v1.32.0) ───────────────────────────────────────────
+//
+// error/remedy are the engine's own diagnosis of why there is no usable reading,
+// relayed verbatim. They exist because every scale fault used to arrive here as
+// the same thing — connected false, empty weight — while the cause sat in the
+// engine's log, which nobody standing at a counter can read.
+//
+// What is pinned is what a cashier's decision depends on: the text survives
+// verbatim (the bridge must not re-word a diagnosis it cannot re-derive), a change
+// in the text alone notifies (otherwise a fault that arrives while the weight is
+// already blank is invisible), and connected keeps telling the two FAULT KINDS
+// apart — a port that would not open versus a port that opened and is yielding
+// nothing readable, which have different remedies and different people to fix them.
+
+TEST(ScaleReading, FaultTextSurvivesVerbatim) {
+    PosEngineBridge bridge;
+    const QString err = s("cannot open /dev/ttyUSB0: permission denied");
+    const QString fix = s("add this user to the dialout group and sign in again");
+
+    bridge.applyScaleReading(s(""), kSettling, kNoScale, err, fix);
+
+    // Verbatim, not re-worded: the engine keyed this on a serial error code that is
+    // not visible from here, so any text invented at this layer is a guess.
+    EXPECT_EQ(bridge.scaleError(), err);
+    EXPECT_EQ(bridge.scaleRemedy(), fix);
+}
+
+TEST(ScaleReading, FaultTextChangeAloneNotifies) {
+    PosEngineBridge bridge;
+    bridge.applyScaleReading(s(""), kSettling, kNoScale, s("port busy"), s("close the other program"));
+    QSignalSpy spy(&bridge, &PosEngineBridge::scaleReadingChanged);
+
+    // Same weight, same flags — only the diagnosis changed. Without this notify the
+    // screen would keep showing "port busy" after the port had been freed and the
+    // real fault had become something else.
+    bridge.applyScaleReading(s(""), kSettling, kNoScale,
+                             s("cannot open /dev/ttyUSB0: no such file or directory"),
+                             s("check that the scale is plugged in"));
+
+    EXPECT_EQ(spy.count(), 1);
+    EXPECT_EQ(bridge.scaleError(), s("cannot open /dev/ttyUSB0: no such file or directory"));
+}
+
+TEST(ScaleReading, RepeatedFaultDoesNotNotify) {
+    PosEngineBridge bridge;
+    const QString err = s("cannot open /dev/ttyUSB0: permission denied");
+    const QString fix = s("add this user to the dialout group and sign in again");
+    bridge.applyScaleReading(s(""), kSettling, kNoScale, err, fix);
+    QSignalSpy spy(&bridge, &PosEngineBridge::scaleReadingChanged);
+
+    // The engine republishes the same failure on every reopen attempt. Re-notifying
+    // would re-evaluate the popup's bindings several times a second for no new fact —
+    // the same reason a repeated weight does not notify.
+    bridge.applyScaleReading(s(""), kSettling, kNoScale, err, fix);
+
+    EXPECT_EQ(spy.count(), 0);
+}
+
+TEST(ScaleReading, AnOpenPortWithAFaultStaysConnected) {
+    PosEngineBridge bridge;
+
+    // The wrong-terminator case: the port opened, so `connected` is TRUE, and the
+    // error says why no weight is arriving. The shell reads these two together —
+    // connected false means "plug it in", connected true with a fault means "a
+    // setting on the screen you are looking at is wrong". Collapsing them would send
+    // an installer to check a cable that is fine.
+    bridge.applyScaleReading(s(""), kSettling, kScaleUp,
+                             s("bytes are arriving on /dev/ttyUSB0 but none of them form a readable frame"),
+                             s("check the terminator, weight pattern and baud rate"));
+
+    EXPECT_TRUE(bridge.scaleConnected());
+    EXPECT_FALSE(bridge.scaleError().isEmpty());
+    EXPECT_TRUE(bridge.scaleWeightGrams().isEmpty());
+}
+
+TEST(ScaleReading, AGoodReadingCarriesNoFault) {
+    PosEngineBridge bridge;
+    bridge.applyScaleReading(s(""), kSettling, kNoScale, s("port busy"), s("close the other program"));
+
+    // The positive control for the four tests above: a bridge that held onto a fault
+    // forever would pass every one of them and then show a stale error over a working
+    // scale — a warning that is always on is a warning nobody reads.
+    bridge.applyScaleReading(s("284"), kStable, kScaleUp);
+
+    EXPECT_EQ(bridge.scaleWeightGrams(), s("284"));
+    EXPECT_TRUE(bridge.scaleStable());
+    EXPECT_TRUE(bridge.scaleError().isEmpty());
+    EXPECT_TRUE(bridge.scaleRemedy().isEmpty());
+}

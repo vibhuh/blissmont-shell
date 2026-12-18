@@ -116,14 +116,11 @@ Rectangle {
         }
     }
 
-    Loader {
-        anchors.fill: parent
-        active: panel.context === "settings"
-        visible: active
-        sourceComponent: SettingsPanel {
-            onDone: panel.navigate("item")
-        }
-    }
+    // No "settings" context here any more: Settings is a FULL PAGE on BillingScreen's
+    // full-screen layer (contracts v1.32.0), not a right-panel takeover. The panel is for
+    // tools used DURING a sale, which must keep the bill in view; Settings is used
+    // between sales and needs the room to PROVE a device works — a live weight reading,
+    // a test print. SettingsPanel.qml is deleted, not orphaned.
 
     // Fallback placeholder for contexts that swap in here as later slices land.
     ColumnLayout {
@@ -135,7 +132,7 @@ Rectangle {
                  && panel.context !== "return" && panel.context !== "history"
                  && panel.context !== "suspend" && panel.context !== "payout"
                  && panel.context !== "sundry" && panel.context !== "cashin"
-                 && panel.context !== "calculator" && panel.context !== "settings"
+                 && panel.context !== "calculator"
 
         Text {
             text: qsTr("Panel: %1").arg(panel.context)

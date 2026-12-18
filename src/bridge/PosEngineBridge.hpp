@@ -90,10 +90,25 @@ class PosEngineBridge : public QObject {
     // A shell that attaches to an already-settled scale therefore sees NOTHING until the
     // weight next changes. The popup says so rather than looking broken; the fix is a scale
     // source in the engine's hydrate path, not a poll from here.
+    //
+    // scaleError / scaleRemedy (contracts v1.32.0) are the ENGINE's diagnosis of
+    // why there is no usable reading, and the operator action that fixes it —
+    // empty while the scale reads normally. They exist because every fault used
+    // to arrive here as the same thing (scaleConnected=false, empty weight) while
+    // the cause sat in the engine's log, which nobody standing at a counter can
+    // read. scaleConnected tells the two kinds apart: false = the port would not
+    // OPEN (permission, busy, absent); true = the port is open and the bytes are
+    // unusable, i.e. a wrong terminator/pattern/baud — the one fault whose cause
+    // is a setting on the screen the operator is looking at.
+    //
+    // Carried, never derived here: the engine keys its diagnosis on a library
+    // ERROR CODE, and a second guess at the view layer would drift from the first.
     Q_PROPERTY(QString scaleWeightGrams READ scaleWeightGrams NOTIFY scaleReadingChanged)
     Q_PROPERTY(bool scaleStable READ scaleStable NOTIFY scaleReadingChanged)
     Q_PROPERTY(bool scaleConnected READ scaleConnected NOTIFY scaleReadingChanged)
     Q_PROPERTY(bool scaleReadingValid READ scaleReadingValid NOTIFY scaleReadingChanged)
+    Q_PROPERTY(QString scaleError READ scaleError NOTIFY scaleReadingChanged)
+    Q_PROPERTY(QString scaleRemedy READ scaleRemedy NOTIFY scaleReadingChanged)
 
 public:
     explicit PosEngineBridge(QObject* parent = nullptr);
@@ -113,6 +128,8 @@ public:
     [[nodiscard]] bool scaleStable() const { return scaleStable_; }
     [[nodiscard]] bool scaleConnected() const { return scaleConnected_; }
     [[nodiscard]] bool scaleReadingValid() const { return scaleReadingValid_; }
+    [[nodiscard]] QString scaleError() const { return scaleError_; }
+    [[nodiscard]] QString scaleRemedy() const { return scaleRemedy_; }
 
     // ── UI -> engine (one per Command oneof; thin: build + write) ─────────────
     Q_INVOKABLE void connectToEngine(const QString& target = QStringLiteral("localhost:50080"));
@@ -158,8 +175,29 @@ public:
                                  const QString& authorizedBy = QString());
     Q_INVOKABLE void runEod();
     Q_INVOKABLE void setDeviceConfig(int paperWidthMm, bool hasAutoPrintOverride, bool autoPrintOverride,
-                                     int copies = 0);
+                                     int copies = 0, const QString& printerDevice = QString());
     Q_INVOKABLE void printTestPage();
+    // Device-local weighing-scale settings (contracts v1.32.0). A WHOLE-config
+    // replace: the settings screen holds the whole form and sends the whole form,
+    // and a zero/empty field means "this device's default for it", never "leave
+    // the previous value alone" (which would leave no way to restore a default).
+    //
+    // A QVariantMap rather than eleven positional arguments, deliberately: the
+    // screen round-trips exactly the shape ConfigService.scaleSettings gave it,
+    // so read and write cannot drift, and an added setting is one key rather
+    // than a twelfth argument at four call sites. Keys: enabled, device,
+    // baudRate, dataBits, parity, stopBits, terminator, weightPattern,
+    // weightUnit, stabilityMode, stabilityRepeatCount. A missing key is sent as
+    // its default, which is the same thing the engine would do with it.
+    //
+    // terminator and weightPattern carry the ESCAPE form ("\\n\\r", two visible
+    // characters) in both directions — see terminal.v1.ScaleSettings.
+    Q_INVOKABLE void setScaleConfig(const QVariantMap& settings);
+    // Ask the engine which ports this box actually has, so neither the scale's
+    // serial node nor the printer's device path has to be typed from memory. The
+    // engine enumerates (it owns the devices); the reply arrives on
+    // devicePortsListed.
+    Q_INVOKABLE void listDevicePorts();
     // Begin-Day (UX §12) — open the day's shift with an opening float. The engine emits
     // ShiftStateChanged(open) on success, or CommandRejected(SHIFT_ALREADY_OPEN) if one is
     // already open. cashierUserId identifies the opening cashier (no shell login yet — a
@@ -217,7 +255,8 @@ public:
     // same path the stream drives, while QML can only READ the properties. A
     // billed weight must come from the scale, and QML must have no way to forge
     // one — the one thing this type must never let the view do.
-    void applyScaleReading(const QString& weightGrams, bool stable, bool scaleConnected);
+    void applyScaleReading(const QString& weightGrams, bool stable, bool scaleConnected,
+                           const QString& error = QString(), const QString& remedy = QString());
 
 signals:
     void connectionChanged();
@@ -296,8 +335,23 @@ signals:
     // one was already going this way. A separate signal keeps that distinction
     // legible rather than hiding two device values among two dozen server ones.
     // copies and printerDevice added in v1.27.0.
+    // printerEnabled and scale added in v1.32.0. printerEnabled is whether the
+    // engine holds a real print transport at all (false = the logging stub a box
+    // with no printer gets), so the screen reads as unavailable instead of
+    // offering controls that cannot apply. scale is the EFFECTIVE weighing-scale
+    // configuration as a QVariantMap with setScaleConfig's keys — the same shape
+    // in both directions, so the form round-trips what it was shown.
     void deviceConfigUpdated(int paperWidthMm, bool autoPrintReceipt,
-                             int copies, const QString& printerDevice);
+                             int copies, const QString& printerDevice,
+                             bool printerEnabled, const QVariantMap& scale);
+    // Reply to listDevicePorts (contracts v1.32.0). serialPorts is a QVariantList
+    // of QVariantMap rows {device, description}; printerDevices is a plain path
+    // list. `error` is what separates "this box has no serial ports" from "I
+    // could not look" — two empty lists would otherwise mean both, and a screen
+    // that cannot tell them apart offers to repair a healthy till or reports
+    // nothing wrong with a broken one.
+    void devicePortsListed(const QVariantList& serialPorts, const QStringList& printerDevices,
+                           const QString& error);
     void authRequired(const QString& action, const QString& reason);
     // A payout was recorded (UX §12): the engine echoes the provisional/local payout id,
     // amount and category after RecordPayout. The shell surfaces this as the payout
@@ -377,6 +431,8 @@ private:
     bool scaleStable_{false};
     bool scaleConnected_{false};
     bool scaleReadingValid_{false};
+    QString scaleError_;
+    QString scaleRemedy_;
 
     std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<blissmont::terminal::v1::TerminalEngine::Stub> stub_;

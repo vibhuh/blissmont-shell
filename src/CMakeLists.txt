@@ -64,6 +64,7 @@ target_link_libraries(shell
 set(SHELL_QML_FILES
   Main.qml
   screens/BillingScreen.qml
+  screens/SettingsScreen.qml
   workflows/EodWorkflow.qml
   workflows/BeginDayWorkflow.qml
   workflows/ShiftCloseWorkflow.qml
@@ -79,7 +80,6 @@ set(SHELL_QML_FILES
   panels/SundryPanel.qml
   panels/CashInPanel.qml
   panels/CalculatorPanel.qml
-  panels/SettingsPanel.qml
   components/LookupKeys.qml
   components/Icon.qml
   components/ListRow.qml
@@ -112,6 +112,7 @@ qt_add_qml_module(shell
   QML_FILES
     ${CMAKE_SOURCE_DIR}/qml/Main.qml
     ${CMAKE_SOURCE_DIR}/qml/screens/BillingScreen.qml
+    ${CMAKE_SOURCE_DIR}/qml/screens/SettingsScreen.qml
     ${CMAKE_SOURCE_DIR}/qml/workflows/EodWorkflow.qml
     ${CMAKE_SOURCE_DIR}/qml/workflows/BeginDayWorkflow.qml
     ${CMAKE_SOURCE_DIR}/qml/workflows/ShiftCloseWorkflow.qml
@@ -127,7 +128,6 @@ qt_add_qml_module(shell
     ${CMAKE_SOURCE_DIR}/qml/panels/SundryPanel.qml
     ${CMAKE_SOURCE_DIR}/qml/panels/CashInPanel.qml
     ${CMAKE_SOURCE_DIR}/qml/panels/CalculatorPanel.qml
-    ${CMAKE_SOURCE_DIR}/qml/panels/SettingsPanel.qml
     ${CMAKE_SOURCE_DIR}/qml/components/LookupKeys.qml
     ${CMAKE_SOURCE_DIR}/qml/components/Icon.qml
     ${CMAKE_SOURCE_DIR}/qml/components/ListRow.qml
