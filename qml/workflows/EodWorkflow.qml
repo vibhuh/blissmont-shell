@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -75,7 +76,7 @@ Item {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
 
         // ── Body card (phase-driven) ─────────────────────────────────────────────
         Rectangle {
@@ -203,13 +204,14 @@ Item {
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
+                    id: primaryBg
                     implicitHeight: Theme.actionButton
                     radius: Theme.radius
                     color: !primaryBtn.enabled ? Theme.surface
                          : root.phase === "blocked" ? Theme.warn
                          : root.phase === "done" ? Theme.ok
                          : Theme.accent
-                    border.color: background.color
+                    border.color: primaryBg.color
                 }
             }
         }

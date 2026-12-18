@@ -1,4 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 
 // components/LookupKeys.qml — the reusable keyboard ROUTING for every BlissMont lookup
 // (SHELL_KEYBOARD_LOOKUP brief, Part 1). Non-visual: it owns the Qt-specific key traps the
@@ -23,7 +25,11 @@ QtObject {
     id: keys
 
     property var controller            // LookupController (model + ranked state)
-    property Item field                // the search TextField (source of typed text)
+    // Typed as the TextField it actually is, not as a bare Item: this object READS and WRITES
+    // the field's text (the printable-key path appends to it), and as an Item none of those
+    // reads could be checked — a renamed or wrongly-wired field would surface as keys that
+    // quietly stop working at the till rather than as an error here.
+    property TextField field           // the search field (source of typed text)
     property var list                  // the results ListView/TableView
     property int pageRows: 8           // rows a PageUp/PageDown jumps
 

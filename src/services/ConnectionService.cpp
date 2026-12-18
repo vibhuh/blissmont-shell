@@ -6,7 +6,15 @@ namespace blissmont::services {
 ConnectionService::ConnectionService(QObject* parent) : QObject(parent) {}
 
 QString ConnectionService::statusText() const {
-    if (!connected_) return QStringLiteral("Disconnected from engine");
+    if (!connected_) {
+        // A dropped engine is a transient state the shell is actively working on, and the line
+        // has to say which: "Disconnected" on its own was read as "this will not come back".
+        if (reconnectAttempt_ > 0) {
+            return QStringLiteral("Engine unreachable — reconnecting (attempt %1)")
+                .arg(reconnectAttempt_);
+        }
+        return QStringLiteral("Connecting to engine…");
+    }
     // Age of the oldest queued order. Two hours of pending orders is a
     // materially different alarm from two minutes, and the count alone
     // cannot tell them apart.
@@ -28,8 +36,22 @@ QString ConnectionService::statusText() const {
 }
 
 void ConnectionService::setConnected(bool value) {
-    if (connected_ == value) return;
+    // A session that came up clears the retry counter, so the next outage counts from one
+    // again rather than continuing a tally from an outage that is over.
+    const bool clearedRetries = value && reconnectAttempt_ != 0;
+    if (connected_ == value && !clearedRetries) return;
     connected_ = value;
+    if (value) {
+        reconnectAttempt_ = 0;
+        reconnectDelayMs_ = 0;
+    }
+    emit changed();
+}
+
+void ConnectionService::applyReconnect(int attempt, int delayMs) {
+    if (reconnectAttempt_ == attempt && reconnectDelayMs_ == delayMs) return;
+    reconnectAttempt_ = attempt;
+    reconnectDelayMs_ = delayMs;
     emit changed();
 }
 

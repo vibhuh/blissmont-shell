@@ -101,7 +101,7 @@ Item {
                 color: Theme.warn; font.family: Theme.fontFamily; font.pixelSize: Theme.fontBody
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
 
             // ── Authorized by (supervisor id) ──
             ColumnLayout {

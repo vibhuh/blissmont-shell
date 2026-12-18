@@ -2,11 +2,14 @@
 #include "bridge/PosEngineBridge.hpp"
 
 #include "core/Uom.hpp"
+#include "services/EngineTarget.hpp"
 
 #include <QDebug>
 #include <QMetaObject>
 #include <QVariantMap>
 
+#include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace blissmont::bridge {
@@ -92,59 +95,165 @@ void PosEngineBridge::applyScaleReading(const QString& weightGrams, bool stable,
     if (changed) emit scaleReadingChanged();
 }
 
+// The default Session address. A function-local static rather than a namespace one so it is
+// initialised before any use, and guarded because QML may read it from the GUI thread while
+// main.cpp has only just set it. In practice it is written exactly once, before load.
+namespace {
+QMutex& defaultTargetMutex() {
+    static QMutex m;
+    return m;
+}
+QString& defaultTargetRef() {
+    static QString target = QString::fromLatin1(blissmont::services::kDefaultEngineTarget);
+    return target;
+}
+}  // namespace
+
+void PosEngineBridge::setDefaultTarget(const QString& target) {
+    if (target.trimmed().isEmpty()) return;  // never leave the shell with nothing to dial
+    QMutexLocker lock(&defaultTargetMutex());
+    defaultTargetRef() = target.trimmed();
+}
+
+QString PosEngineBridge::defaultTarget() {
+    QMutexLocker lock(&defaultTargetMutex());
+    return defaultTargetRef();
+}
+
+int PosEngineBridge::reconnectDelayMs(int attempt) {
+    if (attempt <= 0) return kReconnectBaseMs;
+    // Double per attempt, in a form that cannot overflow on a long outage: compare before
+    // shifting rather than shifting and clamping afterwards.
+    long long delay = kReconnectBaseMs;
+    for (int i = 0; i < attempt && delay < kReconnectMaxMs; ++i) delay *= 2;
+    return static_cast<int>(std::min<long long>(delay, kReconnectMaxMs));
+}
+
 void PosEngineBridge::connectToEngine(const QString& target) {
-    if (stream_) return;  // already connected
-    stopping_.store(false, std::memory_order_relaxed);
-
-    channel_ = grpc::CreateChannel(target.toStdString(), grpc::InsecureChannelCredentials());
-    stub_ = blissmont::terminal::v1::TerminalEngine::NewStub(channel_);
-    ctx_ = std::make_unique<grpc::ClientContext>();
-    stream_ = stub_->Session(ctx_.get());
-
-    // Flush any commands queued before the stream existed (startup-order trap: a
-    // panel may issue a request in Component.onCompleted, which runs before this).
-    {
-        QMutexLocker lock(&writeMutex_);
-        while (!pendingWrites_.empty()) {
-            stream_->Write(pendingWrites_.front());
-            pendingWrites_.pop_front();
-        }
+    // Already connected, or already dialling: the session thread owns the whole lifecycle, so
+    // a second call while it runs would start a second one. (It used to test `stream_`, which
+    // a dropped session left dangling and non-null — that is exactly why a manual reconnect
+    // after an engine restart did nothing at all.)
+    if (sessionThread_ && sessionThread_->isRunning()) return;
+    if (sessionThread_) {
+        sessionThread_->wait();
+        sessionThread_.reset();
     }
 
-    // One dedicated reader thread (gRPC sync API: exactly one reader, one writer).
-    readerThread_.reset(QThread::create([this] { readLoop(); }));
-    readerThread_->setObjectName(QStringLiteral("pos-engine-reader"));
-    readerThread_->start();
-    setConnected(true);
+    target_ = target.trimmed().isEmpty() ? defaultTarget() : target.trimmed();
+    stopping_.store(false, std::memory_order_relaxed);
+
+    sessionThread_.reset(QThread::create([this] { sessionLoop(); }));
+    sessionThread_->setObjectName(QStringLiteral("pos-engine-session"));
+    sessionThread_->start();
 }
 
 void PosEngineBridge::disconnectFromEngine() {
     stopping_.store(true, std::memory_order_relaxed);
-    if (stream_) {
-        stream_->WritesDone();
+    {
+        // Cancel whatever the session thread is blocked on — a dial, or a Read on a live
+        // stream. TryCancel is the only way out of a blocking sync-API Read.
+        QMutexLocker lock(&writeMutex_);
         if (ctx_) ctx_->TryCancel();
     }
-    if (readerThread_) {
-        readerThread_->quit();
-        readerThread_->wait();
-        readerThread_.reset();
+    retryWake_.wakeAll();  // and out of a backoff sleep
+    if (sessionThread_) {
+        sessionThread_->wait();
+        sessionThread_.reset();
     }
-    stream_.reset();
-    stub_.reset();
-    ctx_.reset();
-    channel_.reset();
+    {
+        QMutexLocker lock(&writeMutex_);
+        stream_.reset();
+        stub_.reset();
+        ctx_.reset();
+        channel_.reset();
+    }
     setConnected(false);
 }
 
-// Reader loop on the worker thread. Each decoded Event is marshaled to the UI thread
-// (where `this` lives) via a queued lambda — no protobuf Qt-metatype registration needed.
-void PosEngineBridge::readLoop() {
-    Event evt;
-    while (!stopping_.load(std::memory_order_relaxed) && stream_ && stream_->Read(&evt)) {
-        Event copy = evt;
-        QMetaObject::invokeMethod(this, [this, copy = std::move(copy)] { applyEvent(copy); },
-                                  Qt::QueuedConnection);
-        evt.Clear();
+bool PosEngineBridge::waitBeforeRetry(int attempt) {
+    const int delay = reconnectDelayMs(attempt);
+    // `attempt` is 0-based here (the wait BEFORE retry n+1); the signal is 1-based because it
+    // is read by a human: "attempt 1" is the first retry.
+    QMetaObject::invokeMethod(
+        this, [this, attempt, delay] { emit reconnectPending(attempt + 1, delay); },
+        Qt::QueuedConnection);
+    QMutexLocker lock(&retryMutex_);
+    if (stopping_.load(std::memory_order_relaxed)) return false;
+    retryWake_.wait(&retryMutex_, static_cast<unsigned long>(delay));
+    return !stopping_.load(std::memory_order_relaxed);
+}
+
+// The session lifecycle, on the worker thread. Each decoded Event is marshaled to the UI
+// thread (where `this` lives) via a queued lambda — no protobuf Qt-metatype registration
+// needed.
+//
+// Dialling happens HERE, not in connectToEngine, for one reason that matters: a gRPC channel
+// is lazy, so `stub->Session(ctx)` against a stopped engine hands back a stream object
+// immediately and only fails on the first Read. Creating the stream on the GUI thread
+// therefore meant announcing "connected", then dropping a moment later — an engine that was
+// simply absent made the status line flap between states instead of reading "Reconnecting".
+// Waiting for the channel (bounded by kConnectTimeoutMs) makes a failed dial a failed dial.
+void PosEngineBridge::sessionLoop() {
+    int attempt = 0;
+    while (!stopping_.load(std::memory_order_relaxed)) {
+        auto channel = grpc::CreateChannel(target_.toStdString(),
+                                           grpc::InsecureChannelCredentials());
+        const auto deadline = std::chrono::system_clock::now() +
+                              std::chrono::milliseconds(kConnectTimeoutMs);
+        if (!channel->WaitForConnected(deadline)) {
+            if (!waitBeforeRetry(attempt++)) break;
+            continue;
+        }
+
+        auto stub = blissmont::terminal::v1::TerminalEngine::NewStub(channel);
+        auto ctx = std::make_unique<grpc::ClientContext>();
+        auto stream = stub->Session(ctx.get());
+
+        Stream* reader = nullptr;
+        {
+            // Publish the stream and flush anything queued while it did not exist (startup
+            // order: a panel may request the catalogue in Component.onCompleted, before the
+            // first connect — and after a drop, anything the cashier pressed in between).
+            QMutexLocker lock(&writeMutex_);
+            if (stopping_.load(std::memory_order_relaxed)) break;
+            channel_ = std::move(channel);
+            stub_ = std::move(stub);
+            ctx_ = std::move(ctx);
+            stream_ = std::move(stream);
+            reader = stream_.get();
+            while (!pendingWrites_.empty()) {
+                stream_->Write(pendingWrites_.front());
+                pendingWrites_.pop_front();
+            }
+        }
+
+        attempt = 0;  // a session that came up resets the schedule
+        setConnected(true);
+
+        // The engine re-pushes its whole snapshot (config, cart, shift, sync, last scale
+        // reading) on every (re)connect, so state rehydrates with no re-sync logic here.
+        Event evt;
+        while (!stopping_.load(std::memory_order_relaxed) && reader->Read(&evt)) {
+            Event copy = evt;
+            QMetaObject::invokeMethod(this, [this, copy = std::move(copy)] { applyEvent(copy); },
+                                      Qt::QueuedConnection);
+            evt.Clear();
+        }
+
+        {
+            // Drop the stream under the write lock so an in-flight writeCommand cannot be
+            // holding it, and so commands issued from here on queue for the next session
+            // instead of being written to a dead stream.
+            QMutexLocker lock(&writeMutex_);
+            stream_.reset();
+            ctx_.reset();
+            stub_.reset();
+            channel_.reset();
+        }
+        setConnected(false);
+        if (stopping_.load(std::memory_order_relaxed)) break;
+        if (!waitBeforeRetry(attempt++)) break;
     }
     setConnected(false);
 }

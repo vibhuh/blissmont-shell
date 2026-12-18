@@ -51,38 +51,64 @@ QtObject {
 
     // ── Palettes ─────────────────────────────────────────────────────────────
     // Dark — the original values, kept as the dark palette.
-    readonly property QtObject dark: QtObject {
-        readonly property color bg: "#0f1115"
-        readonly property color surface: "#1a1d23"
-        readonly property color surfaceAlt: "#23272f"
-        readonly property color border: "#2a2f37"
-        readonly property color divider: "#21262e"   // subtle in-panel separator (lighter than border)
-        readonly property color text: "#e8eaed"
-        readonly property color textMuted: "#9aa0a6"
-        readonly property color accent: "#3b82f6"
-        readonly property color ok: "#22c55e"
-        readonly property color warn: "#f59e0b"
-        readonly property color danger: "#ef4444"
-        readonly property color selectionBg: "#27406b"   // keyboard-highlight band (clear on dark)
-        readonly property color selectionText: "#ffffff"
+    readonly property Palette dark: Palette {
+        bg: "#0f1115"
+        surface: "#1a1d23"
+        surfaceAlt: "#23272f"
+        border: "#2a2f37"
+        divider: "#21262e"   // subtle in-panel separator (lighter than border)
+        text: "#e8eaed"
+        textMuted: "#9aa0a6"
+        accent: "#3b82f6"
+        ok: "#22c55e"
+        warn: "#f59e0b"
+        danger: "#ef4444"
+        selectionBg: "#27406b"   // keyboard-highlight band (clear on dark)
+        selectionText: "#ffffff"
+        // Table header band — DARKER than `surface` (the body rows), so a column header reads
+        // as a header and not as a selected row. In the dark palette that means going down to
+        // the window background; surfaceAlt is LIGHTER than surface here and would have read
+        // as a highlight.
+        tableHeader: "#0b0d11"
+        // Control surfaces. An ENABLED secondary button needs a real face: the bar used to
+        // draw one as a transparent box with a grey border, which is the same thing it drew
+        // for a disabled one at 0.45 opacity — so "off" looked like "on". These three are that
+        // face at rest / hover / press.
+        control: "#2b313b"
+        controlHover: "#39414e"
+        controlPressed: "#232931"
+        // A disabled control is a FLAT, recessed patch — no face, no border to speak of —
+        // which is a different thing from a face, not a fainter one.
+        controlDisabled: "#191c22"
     }
     // Light — its own considered values (contrast-checked), not an inversion.
-    readonly property QtObject light: QtObject {
-        readonly property color bg: "#f5f6f8"
-        readonly property color surface: "#ffffff"
-        readonly property color surfaceAlt: "#e7eaef"
-        readonly property color border: "#d2d6dc"
-        readonly property color divider: "#eaedf1"   // subtle in-panel separator (lighter than border)
-        readonly property color text: "#15181d"
-        readonly property color textMuted: "#5b6168"
-        readonly property color accent: "#2563eb"
-        readonly property color ok: "#16a34a"
-        readonly property color warn: "#b45309"
-        readonly property color danger: "#dc2626"
-        readonly property color selectionBg: "#cfe0fb"   // keyboard-highlight band (clear on light)
-        readonly property color selectionText: "#0b2e6b"
+    readonly property Palette light: Palette {
+        bg: "#f5f6f8"
+        surface: "#ffffff"
+        surfaceAlt: "#e7eaef"
+        border: "#d2d6dc"
+        divider: "#eaedf1"   // subtle in-panel separator (lighter than border)
+        text: "#15181d"
+        textMuted: "#5b6168"
+        accent: "#2563eb"
+        ok: "#16a34a"
+        warn: "#b45309"
+        danger: "#dc2626"
+        selectionBg: "#cfe0fb"   // keyboard-highlight band (clear on light)
+        selectionText: "#0b2e6b"
+        // Table header band — darker than the white body rows (see the dark palette's note).
+        tableHeader: "#dfe3ea"
+        // Control surfaces (see the dark palette's note).
+        // A live secondary button is a CHIP on the white bar, not a tint of it. The first
+        // values here (#e9ecf1 and a #f0f1f4 disabled) were 1.8 L* apart — different colours,
+        // the same surface to the eye, which is the original defect wearing new numbers.
+        // These sit ~10 L* below the disabled patch and ~15 below the bar.
+        control: "#cfd6e1"
+        controlHover: "#bfc9d9"
+        controlPressed: "#adb9cd"
+        controlDisabled: "#f0f1f4"
     }
-    readonly property QtObject palette: isDark ? dark : light
+    readonly property Palette palette: isDark ? dark : light
 
     // ── Color tokens (resolve through the active palette) ─────────────────────
     readonly property color bg: palette.bg
@@ -99,6 +125,14 @@ QtObject {
     // Selected-row highlight for the keyboard lookup (Part 1) — visible in BOTH modes.
     readonly property color selectionBg: palette.selectionBg
     readonly property color selectionText: palette.selectionText
+    // Bill-table header band + its label colour (always darker than the body rows).
+    readonly property color tableHeader: palette.tableHeader
+    readonly property color tableHeaderText: palette.text
+    // Control (secondary button) surfaces: rest / hover / pressed / disabled.
+    readonly property color control: palette.control
+    readonly property color controlHover: palette.controlHover
+    readonly property color controlPressed: palette.controlPressed
+    readonly property color controlDisabled: palette.controlDisabled
 
     // Typography — IBM Plex (spec §2); system fallback if unavailable.
     readonly property string fontFamily: "IBM Plex Sans"
@@ -109,4 +143,21 @@ QtObject {
     readonly property int fontLarge: 20
     readonly property int fontTotal: 28
     readonly property int fontGrand: 42   // the Grand Total — the most prominent number on screen (Tier 1.2: ~24% larger)
+
+    // ── Readability floor ─────────────────────────────────────────────────────
+    // The house minimum for any text a cashier must READ rather than glance at: 12px, and a
+    // 7:1 contrast ratio against whatever it sits on (WCAG AAA for body text). It is a TOKEN
+    // and not a convention in a comment because it is asserted — tests/qml/tst_Readability.qml
+    // computes the ratio from these palettes and fails a tweak that drops below it. The
+    // shortcut hints on the action bar were 10px at 55% opacity before this existed.
+    // Smallest difference in CIE lightness (L*) that still reads as two different surfaces —
+    // used for the live/dead separation on the action bar. L*, not a contrast ratio: ratios
+    // compress near white, where two greys 1.05:1 apart look identical on a shop floor.
+    readonly property real surfaceSeparation: 8
+    readonly property int fontHint: 12
+    readonly property real contrastFloor: 7.0
+
+    // Focus ring width for keyboard focus (visualFocus). A keyboard-first till must show where
+    // the keyboard is, and must show it with something other than a colour change alone.
+    readonly property int focusRing: 2
 }

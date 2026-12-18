@@ -69,25 +69,56 @@ Item {
     readonly property string engineFault: PosEngineBridge.scaleError
     readonly property string engineRemedy: PosEngineBridge.scaleRemedy
 
+    // Whether this till has a scale SWITCHED ON at all (device-local, contracts v1.32.0). The
+    // settings page has always distinguished "no scale configured here" from "a scale that
+    // cannot be reached"; this popup did not, and so told a cashier standing at a till with no
+    // scale to "check that it is plugged in" — advice about a cable that does not exist, on a
+    // box whose own Settings page says the scale is off.
+    readonly property bool scaleConfigured: ConfigService.scaleEnabled
+
     // One line that always says why the reading is or is not usable — the indicator and the
     // disabled confirm button read from the same verdict, so they can never disagree.
     readonly property string stateText: {
         if (!popup.streamUp)     return qsTr("No engine connection — scale unavailable")
-        // A named fault outranks the guesses below it, EXCEPT when the stream itself is down:
-        // a stale error from before the disconnect would otherwise be shown as current.
+        // A named fault outranks every guess below it, EXCEPT when the stream itself is down:
+        // a stale error from before the disconnect would otherwise be shown as current. This is
+        // the ENGINE's own diagnosis, keyed on a serial error code or on an open port yielding
+        // no readable frame — neither of which is visible from here. "No scale detected" is
+        // what this popup can say about a permission problem; "Permission denied on
+        // /dev/ttyUSB0 — add this user to the dialout group and sign in again" is what the
+        // engine can say about it, and it is the same sentence the Settings page shows.
         if (popup.engineFault !== "") return popup.engineFault
-        // Nothing heard at all. The engine does not push a reading when a shell attaches
-        // (hydration gap, named upstream), so on a healthy till with a settled scale this is
-        // what the cashier sees first — and the fix from their side is to move the pan.
+        // No scale on this till at all. A device-local switch, not a fault — so it is stated
+        // as a fact about the till and NOT as something to go and check behind the counter.
+        if (!popup.scaleConfigured) return qsTr("The scale is switched off on this till")
+        // Nothing heard at all. The engine replays the last reading on connect, so this is a
+        // scale that has genuinely not spoken yet — and the fix from the cashier's side is to
+        // move the pan.
         if (!popup.everReported) return qsTr("Waiting for the scale — lift and replace the item")
+        // The port would not open and the engine named no cause. The cable is then the only
+        // thing left to check, which is why this stayed — but it now says so only after the
+        // engine's own diagnosis and the till's own configuration have both been consulted.
         if (!popup.scaleUp)      return qsTr("No scale detected — check that it is plugged in")
         if (!popup.stable)       return qsTr("Settling — wait for the reading to steady")
         if (!popup.positive)     return qsTr("Place the item on the scale")
         return qsTr("Stable")
     }
+    // What to DO about it, on its own line in a quieter voice — the engine's remedy when it
+    // gave one, and otherwise the one action that resolves a till with no scale configured.
+    // Exactly the Settings page's pairing: the fault, then the fix.
+    readonly property string remedyText: {
+        if (!popup.streamUp) return ""
+        if (popup.engineRemedy !== "") return popup.engineRemedy
+        if (popup.engineFault === "" && !popup.scaleConfigured)
+            return qsTr("Switch it on in Tasks → Settings → Weighing scale, or type the quantity instead.")
+        return ""
+    }
     readonly property color stateColor: {
         if (!popup.streamUp || (popup.everReported && !popup.scaleUp))
             return Theme.danger
+        // A till with no scale configured is not BROKEN; colouring it red sends someone to
+        // look for a fault that is a setting.
+        if (!popup.scaleConfigured) return Theme.warn
         // A named fault on an OPEN port (scaleUp true, e.g. a wrong terminator) is still a
         // fault, not a settling reading — colour it as one rather than letting it read as
         // "nearly there".
@@ -227,9 +258,9 @@ Item {
             // while the stream is up, for the same staleness reason stateText applies.
             Text {
                 Layout.fillWidth: true
-                visible: popup.streamUp && popup.engineRemedy !== ""
+                visible: popup.remedyText !== ""
                 horizontalAlignment: Text.AlignHCenter
-                text: popup.engineRemedy
+                text: popup.remedyText
                 color: Theme.textMuted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSmall

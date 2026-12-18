@@ -15,6 +15,7 @@
 #include <QThread>
 #include <QMutex>
 #include <QVariantList>
+#include <QWaitCondition>
 
 #include <atomic>
 #include <deque>
@@ -85,11 +86,11 @@ class PosEngineBridge : public QObject {
     // moved since this shell attached. It is NOT the same as scaleConnected=false, which
     // is a scale the engine is actively telling us about and cannot reach.
     //
-    // KNOWN GAP (engine side, named upstream): ScaleReading is not in the engine's
-    // connect-time hydration set (CartUpdated / ShiftStateChanged / SyncStatusChanged are).
-    // A shell that attaches to an already-settled scale therefore sees NOTHING until the
-    // weight next changes. The popup says so rather than looking broken; the fix is a scale
-    // source in the engine's hydrate path, not a poll from here.
+    // (Was a known gap: ScaleReading used to be absent from the engine's connect-time
+    // hydration set, so a shell attaching to an already-settled scale saw nothing until the
+    // weight next changed. The engine now replays its last scale event on connect, alongside
+    // Config / Cart / Shift / Sync — Engine.hydrate in rachis-core. The popup's "waiting for
+    // the scale" state is now a real wait, not a shell that was never told.)
     //
     // scaleError / scaleRemedy (contracts v1.32.0) are the ENGINE's diagnosis of
     // why there is no usable reading, and the operator action that fixes it —
@@ -132,8 +133,34 @@ public:
     [[nodiscard]] QString scaleRemedy() const { return scaleRemedy_; }
 
     // ── UI -> engine (one per Command oneof; thin: build + write) ─────────────
-    Q_INVOKABLE void connectToEngine(const QString& target = QStringLiteral("localhost:50080"));
+    // Open (and KEEP open) the Session stream. An empty target means defaultTarget(), which
+    // main.cpp resolves once from --engine / $BLISSMONT_ENGINE_TARGET / localhost:50080
+    // (services/EngineTarget.hpp) — the shell is no longer re-aimed by editing a default
+    // argument and rebuilding.
+    //
+    // This is a RESILIENT connect, not a one-shot: the session runs on its own thread and that
+    // thread owns the whole lifecycle — dial, wait for the channel, stream, and on any drop
+    // re-dial with backoff until disconnectFromEngine() stops it. Before this, an engine
+    // restart left the shell reading "Disconnected from engine" until it was relaunched, and
+    // even a manual re-call was a no-op because the dead stream object was never released.
+    Q_INVOKABLE void connectToEngine(const QString& target = QString());
+    // Stop for good: no further reconnect attempts. Called from the destructor and by the
+    // guarded shell exit.
     Q_INVOKABLE void disconnectFromEngine();
+
+    // The address used when connectToEngine() is called with no target. Set ONCE from
+    // main.cpp before the QML engine loads, so the singleton cannot be instantiated with one
+    // target and connected with another.
+    static void setDefaultTarget(const QString& target);
+    [[nodiscard]] static QString defaultTarget();
+
+    // Delay before reconnect attempt `attempt` (0-based: the delay BEFORE the first retry).
+    // Exponential from kReconnectBaseMs, capped at kReconnectMaxMs. A pure function so the
+    // schedule is asserted in a unit test instead of being read off a stopwatch: the first
+    // retry has to be fast (an engine restart is over in about a second and a till must not
+    // sit dark waiting for a ceiling-length backoff), and the ceiling has to be short enough
+    // that a cashier who fixes the cable sees the shell come back without counting to sixty.
+    [[nodiscard]] static int reconnectDelayMs(int attempt);
 
     Q_INVOKABLE void scanItem(const QString& barcode);
     Q_INVOKABLE void addLine(const QString& itemId, const QString& qty);
@@ -260,6 +287,10 @@ public:
 
 signals:
     void connectionChanged();
+    // A reconnect is pending: `attempt` is 1-based (the first retry is 1) and `delayMs` is
+    // how long until it fires. Surfaced so the status line can say "Reconnecting…" rather
+    // than the bare "Disconnected" that used to be the shell's last word on the subject.
+    void reconnectPending(int attempt, int delayMs);
     // The scale reading changed — weight, stability, or whether there is a scale at
     // all. One notify for all four properties: they arrive together in a single
     // ScaleReading and are never meaningful apart (a weight without its stable bit
@@ -408,9 +439,16 @@ private:
     using Stream = grpc::ClientReaderWriter<Command, Event>;
 
     void writeCommand(Command cmd);          // thread-safe writer (1 writer)
-    void readLoop();                         // worker thread (1 reader)
+    // The whole session lifecycle on one worker thread: dial -> wait for channel -> stream ->
+    // read until it drops -> back off -> dial again. It lives on the worker because every step
+    // of it blocks (WaitForConnected, Read, the backoff sleep) and none of that may run on the
+    // thread painting the till.
+    void sessionLoop();
     void applyEvent(const Event& evt);       // UI thread (marshaled via QueuedConnection)
     void setConnected(bool value);
+    // Interruptible backoff between dial attempts. Returns false when disconnectFromEngine()
+    // asked the loop to stop while it was waiting — so quitting is immediate even mid-backoff.
+    bool waitBeforeRetry(int attempt);
 
     blissmont::models::CartLineModel* cart_;
     blissmont::models::CartSummary* summary_;
@@ -434,13 +472,25 @@ private:
     QString scaleError_;
     QString scaleRemedy_;
 
+    // The address this session dials, fixed for the life of the connection (every reconnect
+    // goes to the same place). Written by connectToEngine before the session thread starts and
+    // read only by that thread, so it needs no lock.
+    QString target_;
+
     std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<blissmont::terminal::v1::TerminalEngine::Stub> stub_;
     std::unique_ptr<grpc::ClientContext> ctx_;
     std::unique_ptr<Stream> stream_;
 
-    std::unique_ptr<QThread> readerThread_;
+    // The session thread (dial + read + backoff). Named readerThread_ no longer: it owns the
+    // connection, not just the inbound half.
+    std::unique_ptr<QThread> sessionThread_;
     QMutex writeMutex_;
+    // Backoff wait. Separate from writeMutex_ on purpose: a write must never block because a
+    // reconnect is sleeping, and the sleep must be interruptible without taking the lock the
+    // writer holds.
+    QMutex retryMutex_;
+    QWaitCondition retryWake_;
     // Commands issued before the Session stream exists (e.g. a panel requesting the
     // catalog in Component.onCompleted, which runs before Main.qml's connectToEngine)
     // are queued here and flushed on connect instead of being silently dropped.
@@ -450,6 +500,15 @@ private:
     std::deque<Command> pendingWrites_;
     std::atomic<bool> connected_{false};
     std::atomic<bool> stopping_{false};
+
+    // Reconnect schedule. 400 ms first, doubling to a 10 s ceiling: fast enough that a
+    // restarted engine is picked up before the cashier reaches for the mouse, slow enough that
+    // a box with no engine at all is not dialling in a tight loop all day.
+    static constexpr int kReconnectBaseMs = 400;
+    static constexpr int kReconnectMaxMs = 10000;
+    // How long one dial may wait for the channel before it counts as a failed attempt. Shorter
+    // than the ceiling so a dead target still produces a visible, countable retry cadence.
+    static constexpr int kConnectTimeoutMs = 2000;
 };
 
 }  // namespace blissmont::bridge

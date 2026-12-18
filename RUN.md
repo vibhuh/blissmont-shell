@@ -84,15 +84,19 @@ test -f third_party/blissmont-contracts/proto/terminal/v1/terminal.proto && echo
 ## 2. Build the shell
 
 ```bash
-export VCPKG_ROOT="$HOME/vcpkg"
+# Configure. No hand-set paths: the preset's toolchain shim (cmake/VcpkgToolchain.cmake)
+# finds vcpkg, and cmake/QtPrefix.cmake finds the newest Qt 6.8+ under ~/Qt, /opt/Qt or
+# /usr/local/Qt. A fresh clone configures with this one line.
+cmake --preset linux-debug
 
-# Configure. CMAKE_PREFIX_PATH points CMake at the aqt Qt; the preset adds the vcpkg
-# toolchain. Drop the -D if Qt is already on CMAKE_PREFIX_PATH.
-cmake --preset linux-debug -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/gcc_64"
-
-# Build (GUI app + libshell + unit/integration test binaries).
+# Build (GUI app + libshell + unit/integration/QML test binaries).
 cmake --build --preset linux-debug
 ```
+
+Both finders stand aside when you tell them where things are, so nothing here is a
+lock-in: set `VCPKG_ROOT` (or `-DVCPKG_ROOT=...`) for a vcpkg outside the usual places,
+and `QT_ROOT_DIR`, `CMAKE_PREFIX_PATH` or `-DQt6_DIR=...` for a Qt outside them. Set
+`-DQT_PREFIX_ARCH=` (default `gcc_64`) for a non-x86-64 Qt build.
 
 **First configure is very slow.** vcpkg compiles abseil, protobuf, gRPC, openssl and
 GoogleTest from source — in **both** debug and release. On this 8-core / 16 GB laptop the
@@ -162,11 +166,20 @@ In a second terminal:
 ./build/linux-debug/src/blissmont-shell
 ```
 
-The shell **auto-connects to `localhost:50080`** on startup (`Main.qml`'s
-`Component.onCompleted: PosEngineBridge.connectToEngine()` — the default target is baked
-into `PosEngineBridge::connectToEngine`). No flag is needed when the engine is on the
-default port. To target a different address, change that default (it is the single source
-of the engine target) and rebuild.
+The shell **auto-connects to `localhost:50080`** on startup. No flag is needed when the
+engine is on the default port. To point it somewhere else — a second engine beside the one
+already on 50080, a till talking to a box on the counter — pass the address or set the
+environment variable; neither needs a rebuild:
+
+```bash
+./build/linux-debug/src/blissmont-shell --engine 127.0.0.1:50081
+BLISSMONT_ENGINE_TARGET=192.168.1.40:50080 ./build/linux-debug/src/blissmont-shell
+```
+
+The flag wins over the variable, and the variable over the default
+(`services/EngineTarget.*`). If the engine is down or goes away later, the shell retries
+with backoff and reloads its state on reconnect — the status line counts the attempts —
+so an engine restart no longer means relaunching the shell.
 
 ### Automated round-trip proof (headless, no display)
 
@@ -222,11 +235,14 @@ full mirror). If a single file is throttled, kill aqt (`pkill -9 -f 'aqt install
 remove the partial (`rm -rf ~/Qt/6.8.3 /tmp/tmp*/`) and re-run — a fresh stream is usually
 fast.
 
-**CMake can't find Qt6 / `qmake` not found.** Pass `-DCMAKE_PREFIX_PATH=$HOME/Qt/6.8.3/gcc_64`
-to the configure step (or export `CMAKE_PREFIX_PATH`). The patch version must be `6.8.3`.
+**CMake can't find Qt6 / `qmake` not found.** `cmake/QtPrefix.cmake` searches `~/Qt/6.*`,
+`/opt/Qt/6.*` and `/usr/local/Qt/6.*` for the newest 6.8+ with a `gcc_64` build. If yours
+is elsewhere, or is built for another architecture, say so: `export QT_ROOT_DIR=...`, or
+`cmake --preset linux-debug -DQT_PREFIX_ARCH=<arch>`.
 
-**`VCPKG_ROOT` unset → toolchain file not found.** `export VCPKG_ROOT=$HOME/vcpkg` before
-configuring; the preset references `$env{VCPKG_ROOT}`.
+**vcpkg not found.** The shim checks `-DVCPKG_ROOT`, `$VCPKG_ROOT`,
+`$VCPKG_INSTALLATION_ROOT`, then `~/vcpkg`, `~/.vcpkg`, `/opt/vcpkg`, `/usr/local/vcpkg`,
+and names the clone + bootstrap commands if none of them has one.
 
 **vcpkg rebuilds deps from scratch every time.** Make sure `~/.cache/vcpkg/archives`
 persists between runs; deleting it (or changing `vcpkg.json`) forces the ~1h rebuild.

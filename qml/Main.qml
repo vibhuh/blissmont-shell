@@ -17,6 +17,20 @@ ApplicationWindow {
         target: PosEngineBridge
         function onConnectionChanged() {
             ConnectionService.setConnected(PosEngineBridge.connected)
+            if (PosEngineBridge.connected) {
+                // On every (re)connect the engine re-pushes its hydration set — config, cart,
+                // shift state, sync status, the last scale reading — so all of that rehydrates
+                // with no re-sync logic here. The product CATALOGUE is not in that set: it is a
+                // request/reply (ListProducts → ProductList), so after an engine restart the
+                // search panel would hold the catalogue of a dead session until something
+                // happened to ask again. Ask here, where reconnection is already known about.
+                PosEngineBridge.listProducts()
+            }
+        }
+        // The bridge is between attempts. Surfaced so the status line reads "reconnecting"
+        // rather than a flat "Disconnected" that nothing was ever going to clear.
+        function onReconnectPending(attempt, delayMs) {
+            ConnectionService.applyReconnect(attempt, delayMs)
         }
         // Sync status carries config freshness too (contracts v1.18.0): configStale
         // is the engine's verdict, already thresholded there, so nothing here
@@ -74,11 +88,39 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+D"]; onActivated: billing.doAction("discount") }
     // Payout — gated on payout_enabled (engine relays it via ConfigService); inert if off.
     Shortcut { sequences: ["Ctrl+O"]; onActivated: billing.doAction("payout") }
-    // Esc returns the right panel to its product-search home-state (re-focuses search).
-    Shortcut { sequences: ["Esc"];    onActivated: billing.focusSearch() }
+    // Esc returns the right panel to its product-search home-state (re-focuses search) —
+    // but ONLY when nothing modal is up. Qt matches a window Shortcut before the key is
+    // delivered to any item, so without this guard the shortcut quietly ate every overlay's
+    // own Escape: the exit card offered "Stay  (Esc)" and the key did nothing at all.
+    Shortcut {
+        sequences: ["Esc"]
+        enabled: !billing.modalOpen
+        onActivated: billing.focusSearch()
+    }
+
+    // ── Leaving the shell: ONE guarded way out (brief §D) ────────────────────
+    // The window's own close button (× / Alt+F4) does NOT close the window. It asks the
+    // billing screen's exit guard, exactly as the Tasks → Exit item does — so a bill in
+    // progress refuses the × as firmly as it refuses the menu item, and the confirmation is
+    // the same confirmation. Two independent exits, one of which skipped the bill check, is
+    // the defect this closes.
+    onClosing: (close) => {
+        if (root.exitConfirmed) return   // the guard already cleared it; let the close proceed
+        close.accepted = false
+        billing.requestExit()
+    }
+    property bool exitConfirmed: false
 
     BillingScreen {
         id: billing
         anchors.fill: parent
+        // The guard has cleared the exit and recorded it. Stop the bridge FIRST so its session
+        // thread is not re-dialling a connection through the teardown, then quit. The ENGINE is
+        // untouched: it keeps running, and the shift it holds stays open.
+        onCloseRequested: {
+            root.exitConfirmed = true
+            PosEngineBridge.disconnectFromEngine()
+            Qt.quit()
+        }
     }
 }

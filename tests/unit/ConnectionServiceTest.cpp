@@ -15,6 +15,9 @@
 #include <QSignalSpy>
 #include <QString>
 
+#include <QMetaObject>
+#include <QVariant>
+
 #include "services/ConnectionService.hpp"
 
 using blissmont::services::ConnectionService;
@@ -97,4 +100,39 @@ TEST(ConnectionService, FreshnessChangeNotifiesTheView) {
     // whole status bar continuously.
     conn.applySyncStatus(kOnline, 0, kStale, QStringLiteral("2026-08-16T10:00:00Z"), false, 0);
     EXPECT_EQ(spy.count(), 1) << "an identical status re-emitted must not signal";
+}
+
+// The badge is shown by QML, and QML reads PROPERTIES — not public C++ methods. configStatusText
+// was a plain method, so the binding in BillingScreen resolved to undefined and the warning
+// never reached a single till. Asserting it through the meta-object is the only form of this
+// test that would have failed: calling conn.configStatusText() directly passes either way.
+TEST(ConnectionService, TheWarningIsReadableTheWayTheViewReadsIt) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(kOnline, 0, kStale, QStringLiteral("2026-08-16T10:00:00Z"), false, 0);
+
+    const QVariant viaProperty = conn.property("configStatusText");
+    ASSERT_TRUE(viaProperty.isValid())
+        << "configStatusText is not a Q_PROPERTY — QML cannot see it, so the badge cannot "
+           "appear, however right the text is";
+    EXPECT_EQ(viaProperty.toString(), conn.configStatusText());
+    EXPECT_FALSE(viaProperty.toString().isEmpty());
+}
+
+// Same trap, same shape: the reconnect counter is only useful if the status line can read it.
+TEST(ConnectionService, ReconnectProgressIsVisibleInTheStatusLine) {
+    ConnectionService conn;
+    conn.setConnected(false);
+    EXPECT_EQ(conn.statusText(), QStringLiteral("Connecting to engine\u2026"));
+
+    conn.applyReconnect(3, 1600);
+    EXPECT_EQ(conn.property("reconnectAttempt").toInt(), 3);
+    EXPECT_TRUE(conn.statusText().contains(QStringLiteral("reconnecting")))
+        << conn.statusText().toStdString()
+        << " — a dropped engine is being worked on, and the line has to say so rather than "
+           "read as 'relaunch me'";
+
+    // A session that comes up clears the tally, so the next outage counts from one.
+    conn.setConnected(true);
+    EXPECT_EQ(conn.reconnectAttempt(), 0);
 }

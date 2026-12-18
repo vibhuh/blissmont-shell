@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -13,6 +14,66 @@ import Blissmont.Shell
 // draft and its expiry; this panel only dispatches and binds the rows to the bridge.
 Item {
     id: root
+
+    // The ONE parked-draft row, as a NAMED type: the list's Enter handler casts
+    // ListView.currentItem to it to read the id it resumes (see resumeCurrent).
+    component HoldRow: Rectangle {
+        id: holdRow
+        required property int index
+        required property string heldCartId
+        required property string label
+        required property string heldAt
+        required property int lineCount
+        required property string total
+        width: ListView.view ? ListView.view.width : 0
+        height: holdCol.implicitHeight + Theme.unit * 2
+        radius: Theme.radius
+        color: ListView.isCurrentItem ? Theme.surfaceAlt : Theme.surface
+        border.color: ListView.isCurrentItem ? Theme.accent : Theme.border
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                holdsList.currentIndex = holdRow.index
+                srm.resume(holdRow.heldCartId)
+            }
+        }
+
+        ColumnLayout {
+            id: holdCol
+            anchors.fill: parent
+            anchors.margins: Theme.unit
+            spacing: 2
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.unit
+                Text {
+                    Layout.fillWidth: true
+                    text: (holdRow.label !== "" ? holdRow.label : qsTr("#%1").arg(holdRow.heldCartId.substring(0, 8)))
+                    color: Theme.text
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.fontBody
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: Format.money(holdRow.total)
+                    color: Theme.text
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.fontBody
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("%1 item(s)").arg(holdRow.lineCount)
+                      + (holdRow.heldAt ? "  ·  " + holdRow.heldAt : "")
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontBody
+                elide: Text.ElideRight
+            }
+        }
+    }
+
 
     SuspendResumeViewModel {
         id: srm
@@ -74,65 +135,16 @@ Item {
             currentIndex: 0
             keyNavigationEnabled: true
 
-            Keys.onReturnPressed: if (currentItem) srm.resume(currentItem.heldCartId)
-            Keys.onEnterPressed: if (currentItem) srm.resume(currentItem.heldCartId)
-
-            delegate: Rectangle {
-                id: holdRow
-                required property int index
-                required property string heldCartId
-                required property string label
-                required property string heldAt
-                required property int lineCount
-                required property string total
-                width: ListView.view ? ListView.view.width : 0
-                height: holdCol.implicitHeight + Theme.unit * 2
-                radius: Theme.radius
-                color: ListView.isCurrentItem ? Theme.surfaceAlt : Theme.surface
-                border.color: ListView.isCurrentItem ? Theme.accent : Theme.border
-
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        holdsList.currentIndex = holdRow.index
-                        srm.resume(holdRow.heldCartId)
-                    }
-                }
-
-                ColumnLayout {
-                    id: holdCol
-                    anchors.fill: parent
-                    anchors.margins: Theme.unit
-                    spacing: 2
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.unit
-                        Text {
-                            Layout.fillWidth: true
-                            text: (holdRow.label !== "" ? holdRow.label : qsTr("#%1").arg(holdRow.heldCartId.substring(0, 8)))
-                            color: Theme.text
-                            font.family: Theme.monoFamily
-                            font.pixelSize: Theme.fontBody
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            text: Format.money(holdRow.total)
-                            color: Theme.text
-                            font.family: Theme.monoFamily
-                            font.pixelSize: Theme.fontBody
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("%1 item(s)").arg(holdRow.lineCount)
-                              + (holdRow.heldAt ? "  ·  " + holdRow.heldAt : "")
-                        color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontBody
-                        elide: Text.ElideRight
-                    }
-                }
+            // currentItem is a QQuickItem to the tooling; cast to the delegate's own type so
+            // the id this resumes is a checked read and not a hope.
+            Keys.onReturnPressed: holdsList.resumeCurrent()
+            Keys.onEnterPressed: holdsList.resumeCurrent()
+            function resumeCurrent() {
+                const row = holdsList.currentItem as HoldRow
+                if (row) srm.resume(row.heldCartId)
             }
+
+            delegate: HoldRow {}
 
             Text {
                 anchors.centerIn: parent

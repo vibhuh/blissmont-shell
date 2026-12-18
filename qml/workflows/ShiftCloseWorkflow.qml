@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -153,7 +154,7 @@ Item {
                 color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall
             }
         }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
 
         // ── Count table (blind) ──────────────────────────────────────────────────
         Rectangle {
@@ -168,6 +169,7 @@ Item {
                 Repeater {
                     model: denomModel
                     delegate: RowLayout {
+                        id: denomRow
                         required property int index
                         required property int unit
                         required property int count
@@ -175,7 +177,7 @@ Item {
                         spacing: Theme.unit
                         Text {
                             Layout.preferredWidth: 90
-                            text: Format.money(String(unit))
+                            text: Format.money(String(denomRow.unit))
                             color: Theme.textMuted; font.family: Theme.monoFamily; font.pixelSize: Theme.fontBody
                         }
                         Text { text: "×"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontBody }
@@ -189,7 +191,7 @@ Item {
                             validator: IntValidator { bottom: 0 }
                             color: Theme.text; placeholderTextColor: Theme.textMuted
                             font.family: Theme.monoFamily; font.pixelSize: Theme.fontBody
-                            onTextChanged: { denomModel.setProperty(index, "count", parseInt(text) || 0); root.recompute() }
+                            onTextChanged: { denomModel.setProperty(denomRow.index, "count", parseInt(countField.text) || 0); root.recompute() }
                             onAccepted: root.commit()
                             background: Rectangle {
                                 radius: Theme.radiusSmall; color: Theme.surfaceAlt
@@ -200,13 +202,13 @@ Item {
                         Text {
                             Layout.preferredWidth: 130
                             horizontalAlignment: Text.AlignRight
-                            text: Format.money(String(unit * count))
+                            text: Format.money(String(denomRow.unit * denomRow.count))
                             color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.fontBody
                         }
                     }
                 }
 
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -345,13 +347,14 @@ Item {
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
+                    id: primaryBg
                     implicitHeight: Theme.actionButton
                     radius: Theme.radius
                     color: !primaryBtn.enabled ? Theme.surface
                          : root.phase === "error" ? Theme.danger
                          : root.phase === "done" ? Theme.ok
                          : Theme.accent
-                    border.color: background.color
+                    border.color: primaryBg.color
                 }
             }
         }
