@@ -10,6 +10,33 @@
 #include <utility>
 
 namespace blissmont::bridge {
+namespace {
+
+// The effective weighing-scale configuration, projected into the SAME key set
+// PosEngineBridge::setScaleConfig reads (contracts v1.32.0).
+//
+// One shape for both directions is the whole design: the settings form is handed
+// this map, edits keys in it, and sends it straight back — so a read and a write
+// of the same setting cannot disagree about its name, its type or its units, and
+// a new scale setting is one key added in two adjacent places rather than a
+// field added to one of them.
+QVariantMap scaleSettingsToMap(const blissmont::terminal::v1::ScaleSettings& s) {
+    QVariantMap m;
+    m[QStringLiteral("enabled")] = s.enabled();
+    m[QStringLiteral("device")] = QString::fromStdString(s.device());
+    m[QStringLiteral("baudRate")] = s.baud_rate();
+    m[QStringLiteral("dataBits")] = s.data_bits();
+    m[QStringLiteral("parity")] = QString::fromStdString(s.parity());
+    m[QStringLiteral("stopBits")] = s.stop_bits();
+    m[QStringLiteral("terminator")] = QString::fromStdString(s.terminator());
+    m[QStringLiteral("weightPattern")] = QString::fromStdString(s.weight_pattern());
+    m[QStringLiteral("weightUnit")] = QString::fromStdString(s.weight_unit());
+    m[QStringLiteral("stabilityMode")] = QString::fromStdString(s.stability_mode());
+    m[QStringLiteral("stabilityRepeatCount")] = s.stability_repeat_count();
+    return m;
+}
+
+}  // namespace
 
 PosEngineBridge::PosEngineBridge(QObject* parent)
     : QObject(parent),
@@ -51,12 +78,16 @@ void PosEngineBridge::setConnected(bool value) {
 // every binding on the popup (the big weight, the stability indicator, the confirm
 // button's enablement) for no new information.
 void PosEngineBridge::applyScaleReading(const QString& weightGrams, bool stable,
-                                        bool scaleConnected) {
+                                        bool scaleConnected, const QString& error,
+                                        const QString& remedy) {
     const bool changed = !scaleReadingValid_ || weightGrams != scaleWeightGrams_ ||
-                         stable != scaleStable_ || scaleConnected != scaleConnected_;
+                         stable != scaleStable_ || scaleConnected != scaleConnected_ ||
+                         error != scaleError_ || remedy != scaleRemedy_;
     scaleWeightGrams_ = weightGrams;
     scaleStable_ = stable;
     scaleConnected_ = scaleConnected;
+    scaleError_ = error;
+    scaleRemedy_ = remedy;
     scaleReadingValid_ = true;
     if (changed) emit scaleReadingChanged();
 }
@@ -249,8 +280,12 @@ void PosEngineBridge::applyEvent(const Event& evt) {
                                QString::fromStdString(cfg.fetched_at()),
                                QString::fromStdString(cfg.receipt_layout_scope()));
             // Device-local settings on the same event — see the signal comment.
+            // The scale's EFFECTIVE configuration (v1.32.0) is projected into the
+            // same QVariantMap shape setScaleConfig accepts, so the settings form
+            // writes back exactly what it was shown and the two cannot drift.
             emit deviceConfigUpdated(cfg.paper_width_mm(), cfg.auto_print_receipt(),
-                                     cfg.copies(), QString::fromStdString(cfg.printer_device()));
+                                     cfg.copies(), QString::fromStdString(cfg.printer_device()),
+                                     cfg.printer_enabled(), scaleSettingsToMap(cfg.scale()));
             break;
         }
         case E::kPayoutRecorded:
@@ -397,8 +432,35 @@ void PosEngineBridge::applyEvent(const Event& evt) {
             applyScaleReading(
                 QString::fromStdString(evt.scale_reading().weight_grams_str()),
                 evt.scale_reading().stable(),
-                evt.scale_reading().connected());
+                evt.scale_reading().connected(),
+                // error/remedy (v1.32.0) — the engine's own diagnosis, relayed
+                // verbatim. Never re-worded or re-derived here: the engine keyed
+                // it on a library error code, and this layer has no access to
+                // that, so any text invented here would be a guess that drifts.
+                QString::fromStdString(evt.scale_reading().error()),
+                QString::fromStdString(evt.scale_reading().remedy()));
             break;
+        case E::kDevicePortsList: {
+            // Reply to listDevicePorts (v1.32.0). `error` is relayed as its own
+            // argument so the screen can distinguish "no ports on this box" from
+            // "could not look" — the lists are not evidence when it is set.
+            QVariantList serialPorts;
+            serialPorts.reserve(evt.device_ports_list().serial_ports_size());
+            for (const auto& sp : evt.device_ports_list().serial_ports()) {
+                QVariantMap row;
+                row[QStringLiteral("device")] = QString::fromStdString(sp.device());
+                row[QStringLiteral("description")] = QString::fromStdString(sp.description());
+                serialPorts.push_back(row);
+            }
+            QStringList printerDevices;
+            printerDevices.reserve(evt.device_ports_list().printer_devices_size());
+            for (const auto& d : evt.device_ports_list().printer_devices()) {
+                printerDevices.push_back(QString::fromStdString(d));
+            }
+            emit devicePortsListed(serialPorts, printerDevices,
+                                   QString::fromStdString(evt.device_ports_list().error()));
+            break;
+        }
         default:
             break;  // events filled in as panels land
     }
@@ -597,7 +659,8 @@ void PosEngineBridge::runEod() {
 // "clear the override and follow the server snapshot", so hasAutoPrintOverride
 // false deliberately sends no value at all.
 void PosEngineBridge::setDeviceConfig(int paperWidthMm, bool hasAutoPrintOverride,
-                                      bool autoPrintOverride, int copies) {
+                                      bool autoPrintOverride, int copies,
+                                      const QString& printerDevice) {
     Command cmd;
     auto* sdc = cmd.mutable_set_device_config();
     sdc->set_paper_width_mm(paperWidthMm);
@@ -607,6 +670,40 @@ void PosEngineBridge::setDeviceConfig(int paperWidthMm, bool hasAutoPrintOverrid
     if (copies > 0) {
         sdc->set_copies(copies);
     }
+    // Empty = unchanged, the same shape paper_width_mm's 0 has (v1.32.0), so a
+    // caller changing only the width need not re-send a path it did not touch.
+    if (!printerDevice.isEmpty()) {
+        sdc->set_printer_device(printerDevice.toStdString());
+    }
+    writeCommand(std::move(cmd));
+}
+
+// Whole-config replace of the weighing-scale settings (v1.32.0). Every field is
+// written, including the ones the map omits — a missing key is sent as its proto
+// default, which the engine then fills with this device's default, exactly as it
+// does for an omitted key in the install config. There is deliberately no
+// "unchanged" encoding: the screen holds the whole form, and "absent means
+// unchanged" would leave no way to put a field back to its default.
+void PosEngineBridge::setScaleConfig(const QVariantMap& settings) {
+    Command cmd;
+    auto* sc = cmd.mutable_set_scale_config()->mutable_scale();
+    sc->set_enabled(settings.value(QStringLiteral("enabled")).toBool());
+    sc->set_device(settings.value(QStringLiteral("device")).toString().toStdString());
+    sc->set_baud_rate(settings.value(QStringLiteral("baudRate")).toInt());
+    sc->set_data_bits(settings.value(QStringLiteral("dataBits")).toInt());
+    sc->set_parity(settings.value(QStringLiteral("parity")).toString().toStdString());
+    sc->set_stop_bits(settings.value(QStringLiteral("stopBits")).toInt());
+    sc->set_terminator(settings.value(QStringLiteral("terminator")).toString().toStdString());
+    sc->set_weight_pattern(settings.value(QStringLiteral("weightPattern")).toString().toStdString());
+    sc->set_weight_unit(settings.value(QStringLiteral("weightUnit")).toString().toStdString());
+    sc->set_stability_mode(settings.value(QStringLiteral("stabilityMode")).toString().toStdString());
+    sc->set_stability_repeat_count(settings.value(QStringLiteral("stabilityRepeatCount")).toInt());
+    writeCommand(std::move(cmd));
+}
+
+void PosEngineBridge::listDevicePorts() {
+    Command cmd;
+    cmd.mutable_list_device_ports();
     writeCommand(std::move(cmd));
 }
 

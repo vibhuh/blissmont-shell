@@ -115,7 +115,12 @@ Item {
         case "payout":   if (ConfigService.payoutEnabled) screen.navState = "payout"; break
         case "cashin":   screen.navState = "cashin"; break
         case "calculator": screen.navState = "calculator"; break
-        case "settings": screen.navState = "settings"; break
+        // Settings is a FULL PAGE, not a right-panel takeover (v1.32.0). The panel is
+        // for tools used DURING a sale — History, Payout, Cash-in, Calculator — which
+        // have to leave the bill and the customer in view beside them. Settings is the
+        // opposite: it is opened rarely, between sales, and the thing it configures
+        // (a scale's live reading, a test print) needs the room to be proved on screen.
+        case "settings": screen.workflow = "settings"; break
         case "beginday": screen.workflow = "beginday"; break   // full-screen Begin-Day (UX §12): OpenShift
         case "closeshift": screen.workflow = "closeshift"; break // full-screen Shift close (UX §12): CloseShift
         case "zreport":  screen.workflow = "eod"; break   // full-screen EOD (UX §12): confirm → RunEod
@@ -329,10 +334,15 @@ Item {
         }
     }
 
-    // ── Full-screen cash-control workflow layer (UX §12) ─────────────────────────
-    // A DIFFERENT fiscal layer than the sale — EOD (now), Begin-Day / shift-close (next) —
-    // so it takes over the WHOLE screen, above every zone, never a modal or a right-panel
-    // takeover. Empty `workflow` unloads it entirely (the sale screen owns the view).
+    // ── Full-screen layer (UX §12) ───────────────────────────────────────────────
+    // A DIFFERENT layer than the sale — the fiscal workflows (EOD, Begin-Day,
+    // shift-close) and, since v1.32.0, device Settings — so it takes over the WHOLE
+    // screen, above every zone, never a modal or a right-panel takeover. Empty
+    // `workflow` unloads it entirely (the sale screen owns the view).
+    //
+    // Settings joins this EXISTING host rather than bringing a second full-screen
+    // mechanism: one host means one z-order, one unload rule, and one place the
+    // returning focus is restored from.
     Loader {
         anchors.fill: parent
         z: 200
@@ -341,6 +351,7 @@ Item {
         sourceComponent: screen.workflow === "eod" ? eodWorkflowComp
                        : screen.workflow === "beginday" ? beginDayWorkflowComp
                        : screen.workflow === "closeshift" ? shiftCloseWorkflowComp
+                       : screen.workflow === "settings" ? settingsScreenComp
                        : null
     }
     Component {
@@ -359,6 +370,13 @@ Item {
         id: shiftCloseWorkflowComp
         ShiftCloseWorkflow {
             onClosed: { screen.workflow = ""; screen.focusSearch() }
+        }
+    }
+    Component {
+        id: settingsScreenComp
+        SettingsScreen {
+            onClosed: { screen.workflow = ""; screen.focusSearch() }
+            onNotify: (message) => screen.notify(message)
         }
     }
 

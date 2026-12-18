@@ -82,12 +82,18 @@ Item {
     // settle, and leave a 1-unit line behind if the cashier cancels. The line simply does not
     // exist until there is a weight to put on it.
     //
-    // Both gates are the HOST's to satisfy (the tenant flag and the item's UOM category) —
+    // Both gates are the HOST's to satisfy (this till's scale and the item's UOM category) —
     // this only asks. p.isWeighed is the bridge's verdict on the catalogue row's UOM
     // (core/Uom.hpp); it is false for every row until the contract carries a UOM at all.
+    //
+    // ConfigService.scaleEnabled is DEVICE-LOCAL (contracts v1.32.0): a scale is wired to
+    // THIS till and switched on, set in Settings → Weighing scale with a live reading
+    // beside the switch. It replaces a tenant flag that could not answer the question —
+    // a tenant selling by weight still has back-office tills with no scale, and a modal
+    // waiting on an absent pan is worse than typing a quantity. See ConfigService.hpp.
     function pick(p) {
         if (!p || !p.id) return
-        if (ConfigService.weighingScaleEnabled && p.isWeighed === true) {
+        if (ConfigService.scaleEnabled && p.isWeighed === true) {
             searchField.text = ""
             // Return WITHOUT re-focusing the search field: the popup is modal and takes focus
             // itself, so grabbing it back here would leave a dialog on screen whose Esc and

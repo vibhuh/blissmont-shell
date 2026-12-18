@@ -103,27 +103,31 @@ void ConfigService::applyConfig(bool allowReturns, bool payoutEnabled, bool allo
 }
 
 void ConfigService::applyDeviceConfig(int paperWidthMm, bool autoPrintReceipt,
-                                      int copies, const QString& printerDevice) {
+                                      int copies, const QString& printerDevice,
+                                      bool printerEnabled, const QVariantMap& scale) {
+    // The scale's enabled flag is read out of the same map the form round-trips,
+    // rather than carried as a twelfth argument, so there is exactly one place
+    // the setting is named on this side too.
+    const bool scaleEnabled = scale.value(QStringLiteral("enabled")).toBool();
     if (paperWidthMm_ == paperWidthMm && autoPrintReceipt_ == autoPrintReceipt &&
-        copies_ == copies && printerDevice_ == printerDevice) {
+        copies_ == copies && printerDevice_ == printerDevice &&
+        printerEnabled_ == printerEnabled && scaleEnabled_ == scaleEnabled &&
+        scaleSettings_ == scale) {
         return;
     }
     paperWidthMm_ = paperWidthMm;
     autoPrintReceipt_ = autoPrintReceipt;
     copies_ = copies;
     printerDevice_ = printerDevice;
+    printerEnabled_ = printerEnabled;
+    scaleEnabled_ = scaleEnabled;
+    scaleSettings_ = scale;
     emit changed();
 }
 
 void ConfigService::setThemeMode(const QString& mode) {
     if (themeMode_ == mode) return;  // idempotent — no churn on re-apply
     themeMode_ = mode;
-    emit changed();
-}
-
-void ConfigService::setWeighingScaleEnabled(bool enabled) {
-    if (weighingScaleEnabled_ == enabled) return;  // idempotent — no churn on re-apply
-    weighingScaleEnabled_ = enabled;
     emit changed();
 }
 

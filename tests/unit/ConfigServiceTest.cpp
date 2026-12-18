@@ -146,3 +146,101 @@ TEST(ConfigService, ReapplyingSamePayoutCategoriesIsIdempotent) {
     EXPECT_EQ(spy.count(), 1);
     EXPECT_EQ(cfg.payoutCategories(), (QStringList{QStringLiteral("supplier")}));
 }
+
+// ── Device-local scale settings (contracts v1.32.0) ───────────────────────────
+//
+// scaleEnabled is the gate the sale screen reads before opening the weigh popup for
+// a weighed item. It is DEVICE-LOCAL — "a scale is wired to this till and switched
+// on" — and it replaced a tenant flag that could not answer that question and was
+// never on the wire in any version, so it held its OFF default on every build (see
+// ConfigService.hpp). What is pinned here is the projection from the one map the
+// settings form round-trips, because a read and a write that disagree about a key
+// name is a form that silently loses a setting.
+
+namespace {
+// The effective scale configuration as PosEngineBridge projects it, in the same key
+// set PosEngineBridge::setScaleConfig writes.
+QVariantMap scaleMap(bool enabled, const QString& device = QStringLiteral("/dev/ttyUSB0")) {
+    return QVariantMap{
+        {QStringLiteral("enabled"), enabled},
+        {QStringLiteral("device"), device},
+        {QStringLiteral("baudRate"), 9600},
+        {QStringLiteral("dataBits"), 8},
+        {QStringLiteral("parity"), QStringLiteral("none")},
+        {QStringLiteral("stopBits"), 1},
+        {QStringLiteral("terminator"), QStringLiteral("\\n\\r")},
+        {QStringLiteral("weightPattern"), QStringLiteral("  {weight}\\n\\r")},
+        {QStringLiteral("weightUnit"), QStringLiteral("kg")},
+        {QStringLiteral("stabilityMode"), QStringLiteral("repeat_count")},
+        {QStringLiteral("stabilityRepeatCount"), 5},
+    };
+}
+}  // namespace
+
+TEST(ConfigService, ScaleDefaultsOffBeforeAnyDeviceConfig) {
+    ConfigService cfg;
+    // Fail closed. A modal waiting on a scale that is not plugged in, on every
+    // weighed-looking line, is worse than a cashier typing a quantity.
+    EXPECT_FALSE(cfg.scaleEnabled());
+    EXPECT_TRUE(cfg.scaleSettings().isEmpty());
+    EXPECT_FALSE(cfg.printerEnabled());
+}
+
+TEST(ConfigService, ApplyDeviceConfigProjectsScaleAndPrinter) {
+    ConfigService cfg;
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(true));
+
+    EXPECT_TRUE(cfg.scaleEnabled());
+    EXPECT_TRUE(cfg.printerEnabled());
+    // The whole map is kept, not just the flag: the settings form sends back exactly
+    // what it was shown, so anything dropped here is a setting the next Save silently
+    // resets to this device's default.
+    EXPECT_EQ(cfg.scaleSettings().value(QStringLiteral("device")).toString(),
+              QStringLiteral("/dev/ttyUSB0"));
+    EXPECT_EQ(cfg.scaleSettings().value(QStringLiteral("terminator")).toString(),
+              QStringLiteral("\\n\\r"));
+    EXPECT_EQ(cfg.scaleSettings().size(), scaleMap(true).size());
+}
+
+TEST(ConfigService, ScaleCanBeTurnedOffByADeviceConfig) {
+    ConfigService cfg;
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(true));
+    ASSERT_TRUE(cfg.scaleEnabled());
+    QSignalSpy spy(&cfg, &ConfigService::changed);
+
+    // Switching the scale off on the settings page must reach the sale screen's gate:
+    // the same weighed item then adds at quantity 1 instead of opening a popup that
+    // will never fill.
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(false));
+
+    EXPECT_FALSE(cfg.scaleEnabled());
+    EXPECT_EQ(spy.count(), 1);
+}
+
+TEST(ConfigService, ReapplyingTheSameDeviceConfigIsIdempotent) {
+    ConfigService cfg;
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(true));
+    QSignalSpy spy(&cfg, &ConfigService::changed);
+
+    // The engine re-pushes the whole config on every (re)connect. Re-notifying would
+    // re-seed the settings form underneath whoever is editing it.
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(true));
+
+    EXPECT_EQ(spy.count(), 0);
+}
+
+TEST(ConfigService, AChangeInsideTheScaleMapAloneNotifies) {
+    ConfigService cfg;
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true, scaleMap(true));
+    QSignalSpy spy(&cfg, &ConfigService::changed);
+
+    // The positive control for idempotence: a comparison that only looked at the
+    // enabled flag would pass the test above and then leave the settings form showing
+    // the OLD port after a successful save to a new one.
+    cfg.applyDeviceConfig(80, true, 1, QStringLiteral("/dev/usb/lp0"), true,
+                          scaleMap(true, QStringLiteral("/dev/ttyUSB1")));
+
+    EXPECT_EQ(spy.count(), 1);
+    EXPECT_EQ(cfg.scaleSettings().value(QStringLiteral("device")).toString(),
+              QStringLiteral("/dev/ttyUSB1"));
+}

@@ -59,10 +59,23 @@ Item {
     readonly property bool canUse: popup.streamUp && popup.everReported && popup.scaleUp
                                    && popup.stable && popup.positive
 
+    // The engine's own diagnosis of a fault, when it has one (contracts v1.32.0). It is
+    // PREFERRED over every generic verdict below, because it is the only text that can name
+    // the actual cause: the engine keyed it on a serial error code or on an open port that is
+    // yielding no readable frame, neither of which is visible from here. "No scale detected"
+    // is what this popup could say about a permission problem; "Permission denied on
+    // /dev/ttyUSB0 — add this user to the dialout group and sign in again" is what the engine
+    // can say about it.
+    readonly property string engineFault: PosEngineBridge.scaleError
+    readonly property string engineRemedy: PosEngineBridge.scaleRemedy
+
     // One line that always says why the reading is or is not usable — the indicator and the
     // disabled confirm button read from the same verdict, so they can never disagree.
     readonly property string stateText: {
         if (!popup.streamUp)     return qsTr("No engine connection — scale unavailable")
+        // A named fault outranks the guesses below it, EXCEPT when the stream itself is down:
+        // a stale error from before the disconnect would otherwise be shown as current.
+        if (popup.engineFault !== "") return popup.engineFault
         // Nothing heard at all. The engine does not push a reading when a shell attaches
         // (hydration gap, named upstream), so on a healthy till with a settled scale this is
         // what the cashier sees first — and the fix from their side is to move the pan.
@@ -75,6 +88,10 @@ Item {
     readonly property color stateColor: {
         if (!popup.streamUp || (popup.everReported && !popup.scaleUp))
             return Theme.danger
+        // A named fault on an OPEN port (scaleUp true, e.g. a wrong terminator) is still a
+        // fault, not a settling reading — colour it as one rather than letting it read as
+        // "nearly there".
+        if (popup.engineFault !== "") return Theme.danger
         if (!popup.everReported || !popup.stable || !popup.positive) return Theme.warn
         return Theme.ok
     }
@@ -203,6 +220,20 @@ Item {
                     Layout.maximumWidth: card.width - 4 * Theme.pad
                 }
                 Item { Layout.fillWidth: true }
+            }
+
+            // The remedy, on its own line under the fault — what to DO about it, which is a
+            // different sentence from what is wrong and belongs in a quieter voice. Shown only
+            // while the stream is up, for the same staleness reason stateText applies.
+            Text {
+                Layout.fillWidth: true
+                visible: popup.streamUp && popup.engineRemedy !== ""
+                horizontalAlignment: Text.AlignHCenter
+                text: popup.engineRemedy
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
             }
 
             // ── Actions ──

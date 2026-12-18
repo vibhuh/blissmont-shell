@@ -40,8 +40,11 @@ ApplicationWindow {
                                       requireAuthReopenCompleted, shiftMasters, reprintRequiresAuth,
                                       fetchedAt, layoutScope)
         }
-        function onDeviceConfigUpdated(paperWidthMm, autoPrintReceipt, copies, printerDevice) {
-            ConfigService.applyDeviceConfig(paperWidthMm, autoPrintReceipt, copies, printerDevice)
+        // printerEnabled and scale added in contracts v1.32.0 — whether this box holds a
+        // real print transport, and the weighing-scale configuration its reader is running
+        // on. Both are device-local and arrive on this arm, never the server one.
+        function onDeviceConfigUpdated(paperWidthMm, autoPrintReceipt, copies, printerDevice, printerEnabled, scale) {
+            ConfigService.applyDeviceConfig(paperWidthMm, autoPrintReceipt, copies, printerDevice, printerEnabled, scale)
         }
     }
 
