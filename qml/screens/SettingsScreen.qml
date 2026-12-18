@@ -756,9 +756,16 @@ Item {
                                 font.pixelSize: Theme.fontSmall
                                 wrapMode: Text.WordWrap
                             }
+                            // Keyed on the APPLIED setting, never on the form. Every other
+                            // line in this panel reports what the engine is actually doing,
+                            // and this one is a statement about the till, not about the
+                            // edit in progress: bound to root.form it appeared the instant
+                            // the switch was flicked, so the panel read "Connected ·
+                            // Stable · 92 g" and "The scale is switched off on this till"
+                            // at the same time, which is two answers to one question.
                             Text {
                                 Layout.fillWidth: true
-                                visible: root.form.enabled !== true
+                                visible: !ConfigService.scaleEnabled
                                 text: qsTr("The scale is switched off on this till.")
                                 color: Theme.textMuted; font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSmall
