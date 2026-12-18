@@ -22,6 +22,7 @@ qt_add_executable(shell_unit_tests
   unit/ConnectionServiceTest.cpp
   unit/ScaleReadingTest.cpp
   unit/CarbonIconsTest.cpp
+  unit/BrandMarkTest.cpp
   unit/EngineTargetTest.cpp
   unit/AuditServiceTest.cpp)
 target_link_libraries(shell_unit_tests PRIVATE shell GTest::gtest Qt6::Core Qt6::Test)
@@ -50,7 +51,8 @@ add_test(NAME shell_integration_tests COMMAND shell_integration_tests)
 # or every Icon in every component under test is a blank square.
 qt_add_executable(shell_qml_tests
   qml/main.cpp
-  ${CMAKE_SOURCE_DIR}/src/app/CarbonIconProvider.cpp)
+  ${CMAKE_SOURCE_DIR}/src/app/CarbonIconProvider.cpp
+  ${CMAKE_SOURCE_DIR}/src/app/BrandMarkProvider.cpp)
 target_include_directories(shell_qml_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(shell_qml_tests PRIVATE
   shell

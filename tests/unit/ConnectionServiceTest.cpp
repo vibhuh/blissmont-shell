@@ -119,7 +119,10 @@ TEST(ConnectionService, TheWarningIsReadableTheWayTheViewReadsIt) {
     EXPECT_FALSE(viaProperty.toString().isEmpty());
 }
 
-// Same trap, same shape: the reconnect counter is only useful if the status line can read it.
+// The reconnect counter, in the long-form sentence. No surface binds to statusText now (the
+// badge carries connectivity, in its own fixed wording) — see the header. What the shell
+// SHOWS about reconnecting is asserted by ConnectionBadge.TheBadgeStillShowsThatReconnecting-
+// IsHappening; this one keeps the long form honest for whatever picks up the outbox age.
 TEST(ConnectionService, ReconnectProgressIsVisibleInTheStatusLine) {
     ConnectionService conn;
     conn.setConnected(false);
@@ -135,4 +138,102 @@ TEST(ConnectionService, ReconnectProgressIsVisibleInTheStatusLine) {
     // A session that comes up clears the tally, so the next outage counts from one.
     conn.setConnected(true);
     EXPECT_EQ(conn.reconnectAttempt(), 0);
+}
+
+// ── The connectivity badge ───────────────────────────────────────────────────
+//
+// A till that can reach the engine on its own box but cannot reach the server is the state
+// a shop most needs to be told about: it is still selling, the bills are piling up in the
+// outbox, and nobody finds out until someone goes looking. The old indicator — two of them,
+// in fact, both bound to `connected` — called that state "Online".
+
+TEST(ConnectionBadge, ServerReachableAndNothingWaitingIsTheOnlyOnlineState) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(/*online=*/true, /*pending=*/0, kFresh, QString(), false, 0);
+
+    EXPECT_EQ(conn.linkState(), QStringLiteral("online"));
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Online — synced"));
+}
+
+TEST(ConnectionBadge, ReachingTheEngineButNotTheServerIsOfflineAndSaysHowMuchIsWaiting) {
+    ConnectionService conn;
+    conn.setConnected(true);   // the shell IS talking to the engine
+    conn.applySyncStatus(/*online=*/false, /*pending=*/7, kFresh, QString(), false, 900);
+
+    EXPECT_EQ(conn.linkState(), QStringLiteral("offline"))
+        << "a till whose sales are not reaching the server is not online, whatever the "
+           "local socket says";
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Offline — 7 bills waiting to sync"));
+}
+
+TEST(ConnectionBadge, OneWaitingBillIsNotSevenBills) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(false, 1, kFresh, QString(), false, 60);
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Offline — 1 bill waiting to sync"));
+}
+
+TEST(ConnectionBadge, AnOfflineTillWithAnEmptyOutboxDoesNotClaimBillsAreWaiting) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(false, 0, kFresh, QString(), false, 0);
+    EXPECT_EQ(conn.linkState(), QStringLiteral("offline"));
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Offline — nothing waiting to sync"));
+}
+
+// The server is back and the queue is draining. Reporting "Online — synced" here would be a
+// plain untruth while seven bills are still on the till.
+TEST(ConnectionBadge, AQueueStillDrainingIsNotSynced) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(true, 3, kFresh, QString(), false, 120);
+
+    EXPECT_EQ(conn.linkState(), QStringLiteral("syncing"));
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Online — 3 bills waiting to sync"));
+}
+
+// No engine, so the engine's own view of the server is stale by definition — whatever it
+// last said, the badge must report the link that is actually broken.
+TEST(ConnectionBadge, NoEngineOutranksTheLastThingTheEngineSaid) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(true, 0, kFresh, QString(), false, 0);
+    ASSERT_EQ(conn.linkState(), QStringLiteral("online"));
+
+    conn.setConnected(false);
+    EXPECT_EQ(conn.linkState(), QStringLiteral("disconnected"));
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Till engine not connected"));
+}
+
+// Both must be readable from QML, or the badge cannot bind to them — the same trap that
+// kept the config-staleness warning off every till.
+TEST(ConnectionBadge, TheBadgeCanActuallyReadThem) {
+    ConnectionService conn;
+    conn.setConnected(true);
+    conn.applySyncStatus(false, 2, kFresh, QString(), false, 30);
+
+    EXPECT_EQ(conn.property("linkState").toString(), conn.linkState());
+    EXPECT_EQ(conn.property("linkText").toString(), conn.linkText());
+}
+
+// The badge replaced the status line that used to count reconnect attempts. Losing that
+// count would undo the reconnect work: a flat "not connected" tells a shop nothing about
+// whether anything is being done, and the only action it suggests is relaunching the shell.
+TEST(ConnectionBadge, TheBadgeStillShowsThatReconnectingIsHappening) {
+    ConnectionService conn;
+    conn.setConnected(false);
+
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Till engine not connected"))
+        << "before any retry has been scheduled there is nothing to count";
+
+    conn.applyReconnect(/*attempt=*/4, /*delayMs=*/3200);
+    EXPECT_EQ(conn.linkState(), QStringLiteral("disconnected"));
+    EXPECT_EQ(conn.linkText(),
+              QStringLiteral("Till engine not connected — retrying (attempt 4)"));
+
+    // And it stops counting the moment the stream is back.
+    conn.setConnected(true);
+    conn.applySyncStatus(true, 0, kFresh, QString(), false, 0);
+    EXPECT_EQ(conn.linkText(), QStringLiteral("Online — synced"));
 }

@@ -84,6 +84,15 @@ const QHash<QString, QString>& table() {
         {QStringLiteral("chevronLeft"), QStringLiteral("chevron--left")},
         // ── Devices ──
         {QStringLiteral("scale"), QStringLiteral("scales")},
+        // ── Connectivity (components/ConnectionBadge.qml) ──
+        // The badge is about whether SALES ARE REACHING THE SERVER, so the healthy and
+        // degraded states are clouds: the thing being described is off this machine. The
+        // broken shell-to-engine link is NOT a cloud — nothing has got as far as the network
+        // — so it takes a signal glyph instead, and the two failures cannot be confused.
+        {QStringLiteral("cloud"), QStringLiteral("cloud")},
+        {QStringLiteral("cloudUpload"), QStringLiteral("cloud--upload")},
+        {QStringLiteral("cloudOffline"), QStringLiteral("cloud--offline")},
+        {QStringLiteral("signalOff"), QStringLiteral("connection-signal--off")},
     };
     return kTable;
 }

@@ -39,6 +39,7 @@ qt_add_library(shell STATIC
   services/EngineTarget.cpp         services/EngineTarget.hpp
   services/AuditService.cpp         services/AuditService.hpp
   view/CarbonIcons.cpp              view/CarbonIcons.hpp
+  view/BrandMark.cpp                view/BrandMark.hpp
 )
 
 # The Qt-generated <module>_qmltyperegistrations.cpp includes each QML_ELEMENT type's
@@ -97,6 +98,8 @@ set(SHELL_QML_FILES
   components/BillTable.qml
   components/ThinScrollBar.qml
   components/StatusLine.qml
+  components/BrandMark.qml
+  components/ConnectionBadge.qml
   components/ExitGuard.qml
   components/TopBar.qml
   components/ActionBar.qml
@@ -118,7 +121,11 @@ endforeach()
 # upstream LICENSE beside them. They ship as module RESOURCES (not QML_FILES) and keep the
 # same relative layout as qml/, so the path components/Icon.qml resolves and the one
 # src/view/CarbonIconProvider builds agree by construction.
-file(GLOB SHELL_ICON_SVGS RELATIVE ${CMAKE_SOURCE_DIR}/qml ${CMAKE_SOURCE_DIR}/qml/icons/carbon/*.svg)
+# Both the Carbon glyph set and the single brand mark. Globbed, so vendoring a file is
+# copying it in — there is no second list to forget.
+file(GLOB SHELL_ICON_SVGS RELATIVE ${CMAKE_SOURCE_DIR}/qml
+  ${CMAKE_SOURCE_DIR}/qml/icons/carbon/*.svg
+  ${CMAKE_SOURCE_DIR}/qml/icons/brand/*.svg)
 set(SHELL_ICON_RESOURCES "")
 foreach(_svg ${SHELL_ICON_SVGS})
   set_source_files_properties(${CMAKE_SOURCE_DIR}/qml/${_svg}
@@ -171,6 +178,8 @@ qt_add_qml_module(shell
     ${CMAKE_SOURCE_DIR}/qml/components/BillTable.qml
     ${CMAKE_SOURCE_DIR}/qml/components/ThinScrollBar.qml
     ${CMAKE_SOURCE_DIR}/qml/components/StatusLine.qml
+    ${CMAKE_SOURCE_DIR}/qml/components/BrandMark.qml
+    ${CMAKE_SOURCE_DIR}/qml/components/ConnectionBadge.qml
     ${CMAKE_SOURCE_DIR}/qml/components/ExitGuard.qml
     ${CMAKE_SOURCE_DIR}/qml/components/TopBar.qml
     ${CMAKE_SOURCE_DIR}/qml/components/ActionBar.qml
@@ -189,7 +198,8 @@ qt_add_qml_module(shell
 # ── GUI application ───────────────────────────────────────────────────────────
 qt_add_executable(blissmont-shell
   app/main.cpp
-  app/CarbonIconProvider.cpp  app/CarbonIconProvider.hpp)
+  app/CarbonIconProvider.cpp  app/CarbonIconProvider.hpp
+  app/BrandMarkProvider.cpp   app/BrandMarkProvider.hpp)
 target_link_libraries(blissmont-shell
   PRIVATE
     shell

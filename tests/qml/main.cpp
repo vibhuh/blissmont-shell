@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QtQuickTest>
 
+#include "app/BrandMarkProvider.hpp"
 #include "app/CarbonIconProvider.hpp"
 
 // The icon provider is registered here for the same reason app/main.cpp registers it: without
@@ -25,6 +26,10 @@ public slots:
     void qmlEngineAvailable(QQmlEngine* engine) {
         engine->addImageProvider(QStringLiteral("carbon"),
                                  new blissmont::app::CarbonIconProvider);
+        // The brand mark comes through its own provider, for the same reason: tst_BrandMark
+        // then exercises the real vendored SVG and the real currentColor resolution.
+        engine->addImageProvider(QStringLiteral("brand"),
+                                 new blissmont::app::BrandMarkProvider);
     }
 };
 

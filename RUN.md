@@ -179,7 +179,28 @@ BLISSMONT_ENGINE_TARGET=192.168.1.40:50080 ./build/linux-debug/src/blissmont-she
 The flag wins over the variable, and the variable over the default
 (`services/EngineTarget.*`). If the engine is down or goes away later, the shell retries
 with backoff and reloads its state on reconnect — the status line counts the attempts —
-so an engine restart no longer means relaunching the shell.
+so an engine restart no longer means relaunching the shell. The top-right badge shows
+**Till engine not connected** while that is going on.
+
+### What the connectivity badge reports
+
+One badge, top right, and it is about the SERVER, not the socket on this box:
+
+| Badge | Means |
+| --- | --- |
+| Online — synced | the engine is reaching the backend and the outbox is empty |
+| Online — *N* bills waiting to sync | the backend is reachable and the queue is draining |
+| Offline — *N* bills waiting to sync | the backend is unreachable; the till keeps selling |
+| Till engine not connected | the shell cannot reach the engine (reconnect is retrying) |
+
+All of it comes from the engine's own `SyncStatusChanged` (`online`, `pending`) — nothing
+is re-derived in the shell. **On the dev engine (`--backend fake`, the default) the badge
+will sit at "Offline — nothing waiting to sync" even though the fake backend is up:**
+`cmd/blissmont-engine` only starts `syncer.Run` — the loop that emits a live
+`SyncStatusChanged` — on the `--backend real` path, so the fake path's shell sees exactly
+one such event, the hydrate one, whose `online` is hard-coded `false`
+(`internal/engine/engine.go`). That is a dev-harness gap in rachis-core, not a shell one;
+kill and restart the engine to watch the badge move between its states for real.
 
 ### Automated round-trip proof (headless, no display)
 
@@ -205,12 +226,12 @@ pass against the live engine (`2 tests … PASSED`, ~25 ms).
 
 ## 5. What a successful run looks like
 
-- **Billing screen renders**: empty bill table, a focused scan field ("scan-is-home"), a
-  status line.
+- **Billing screen renders**: the brand mark leading the top bar, an empty bill table, a
+  focused scan field ("scan-is-home"), a status line.
 - **Config hydrated from the engine**: on connect the engine pushes `ConfigUpdated`, so the
   shell shows the store identity from the fake config (store **BlissMont Demo**, currency
-  **Rs**, returns/payouts enabled). The engine logs the connection; the shell's status line
-  goes connected.
+  **Rs**, returns/payouts enabled). The engine logs the connection; the shell's top-right
+  badge stops saying "Till engine not connected".
 - **Scan round-trips**: type `111` + Enter in the scan field → `scanItem` → engine →
   `CartUpdated` → a **Widget** line appears in the bill table — qty `1`, price `100.00`,
   line total `100.00`, and the running **Total** updates to **118.00** (100 + 18% GST) — and

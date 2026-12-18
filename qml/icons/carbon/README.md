@@ -32,9 +32,22 @@ change is most likely to get wrong:
   voided bill is (it stays, marked void).
 * **charge → `purchase`**, not a currency glyph. The button takes payment for a basket; a
   bare ₹ or $ names a currency, not the act.
+* **the connectivity badge is clouds, except when it isn't.** `cloud`, `cloud--upload` and
+  `cloud--offline` carry the three server-sync states, because what the badge reports is
+  whether sales are getting OFF this machine. A broken shell-to-engine link gets
+  `connection-signal--off` instead: nothing has reached the network at all, the fix is a
+  different one, and a cashier must not have to read the colour to tell the two apart.
 
 ## Updating
 
 Re-download the same version of the package, copy the files needed, and keep `LICENSE` in
 step. Do not hand-edit an SVG: tinting is done at render time, so there is never a reason
 to change a path or a fill here, and an edited file silently stops matching upstream.
+
+## `../brand/`
+
+Not Carbon, and not part of this set: `../brand/blissmont-symbol.svg` is the BlissMont mark
+itself, vendored byte-identical to the file supplied (C2PA provenance metadata included).
+It is the one asset here that is NOT monochrome — its sun arc is a fixed brand gold and only
+its mountain follows the theme — so it does not go through `components/Icon.qml`'s tint at
+all. See `src/view/BrandMark.cpp` for why, and `components/BrandMark.qml` to use it.

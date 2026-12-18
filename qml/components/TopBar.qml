@@ -3,20 +3,20 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Blissmont.Shell
 
-// components/TopBar.qml — zone 1 (spec layout): store · counter · bill# on the left,
-// online/offline + shift state on the right. Identity is projected over the terminal
+// components/TopBar.qml — zone 1 (spec layout): brand mark · store · counter · bill# on the
+// left, shift state + the ONE connectivity badge on the right. Identity is projected over the terminal
 // contract (R1.5, contracts v1.6.0): the host binds storeName + registerName from config,
 // billNo from the cart snapshot's next receipt number, and shiftState from the engine's
 // real shift state. Each falls back to a clearly-muted placeholder until projected; the
-// connection indicator is live (ConnectionService).
+// connection indicator is live (ConnectionService) and lives ONLY here — the status line used
+// to carry a second dot bound to the same property, which cost a reader a glance to learn
+// nothing. See components/ConnectionBadge.qml for what this one actually reports.
 Rectangle {
     id: bar
     property string storeName: ""
     property string registerName: ""
     property string billNo: ""
     property string shiftState: ""
-    property bool online: false
-    property string connectionText: ""
 
     implicitHeight: 44
     color: Theme.surface
@@ -30,7 +30,19 @@ Rectangle {
         spacing: Theme.gap
 
         // ── Identity (left) ───────────────────────────────────────────────────
+        // The mark leads the bar, at the height of the line of text beside it (not of the bar,
+        // which would make it loom over its own wordmark) and on the text's own baseline box,
+        // so it reads as the first word rather than as decoration pinned to a corner. Width
+        // follows its viewBox — the mark is wide, and squashing it to a square would be a
+        // different mark.
+        BrandMark {
+            objectName: "brand-mark"
+            size: storeText.contentHeight
+            color: Theme.text
+            Layout.alignment: Qt.AlignVCenter
+        }
         Text {
+            id: storeText
             text: bar.storeName !== "" ? bar.storeName : qsTr("Store")
             color: Theme.text
             font.family: Theme.fontFamily
@@ -88,16 +100,6 @@ Rectangle {
             font.pixelSize: Theme.fontBody
         }
         Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: Theme.border }
-        Rectangle {
-            implicitWidth: 10; implicitHeight: 10; radius: 5
-            color: bar.online ? Theme.ok : Theme.danger
-        }
-        Text {
-            text: bar.connectionText !== "" ? bar.connectionText
-                                            : (bar.online ? qsTr("Online") : qsTr("Offline"))
-            color: Theme.textMuted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontBody
-        }
+        ConnectionBadge { Layout.alignment: Qt.AlignVCenter }
     }
 }

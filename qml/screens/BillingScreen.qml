@@ -251,8 +251,8 @@ Item {
             registerName: ConfigService.registerName
             billNo: PosEngineBridge.summary.nextReceiptNo
             shiftState: screen.shiftLabel
-            online: ConnectionService.connected
-            connectionText: ConnectionService.statusText
+            // No connectivity bindings: the badge reads ConnectionService itself, because
+            // what it reports (server reachability + outbox) is not a fact this screen holds.
         }
 
         // ── Zones 2 + 3: left (bill/customer/totals) | right (swapping panel) ──
@@ -339,8 +339,6 @@ Item {
             // State-first (Tier 3.3): a transient notice (settle result / rejection / op hint)
             // overlays the steady terminal state, then fades back to it.
             message: screen.notice !== "" ? screen.notice : screen.terminalState
-            connectionText: ConnectionService.statusText
-            online: ConnectionService.connected
             // Empty unless the engine has declared the config stale — so this costs
             // nothing on a healthy till and is impossible to miss on an unhealthy one.
             configWarning: ConnectionService.configStatusText

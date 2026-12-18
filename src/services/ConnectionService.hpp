@@ -24,7 +24,34 @@ class ConnectionService : public QObject {
     Q_PROPERTY(int reconnectAttempt READ reconnectAttempt NOTIFY changed)
     Q_PROPERTY(bool engineOnline READ engineOnline NOTIFY changed)  // engine's own backend sync
     Q_PROPERTY(int pendingOutbox READ pendingOutbox NOTIFY changed)
+    // The long-form connection sentence, including the age of the oldest queued order
+    // ("two hours of pending orders is a materially different alarm from two minutes").
+    // NOTHING BINDS TO THIS TODAY: the status line that showed it has handed connectivity to
+    // the top-right badge, whose wording is fixed by the badge's own spec. Kept, tested and
+    // flagged rather than quietly deleted, because the outbox AGE is a real signal that no
+    // surface currently carries — the next thing to want it should find it here instead of
+    // deriving it again.
     Q_PROPERTY(QString statusText READ statusText NOTIFY changed)
+
+    // ── The connectivity badge (ONE of them, top-right) ──────────────────────
+    //
+    // "Online" to a cashier does not mean "the shell can reach the engine on this very
+    // machine". It means the shop's sales are getting out — reaching the SERVER. The till
+    // used to show two indicators, in the top bar and the status line, both bound to
+    // `connected` alone: two dots saying the same thing, and the thing they said was the
+    // least interesting of the three states a till is actually in.
+    //
+    // These three signals are all the engine's own (SyncStatusChanged): `connected` is the
+    // shell-to-engine stream, `engineOnline` is the engine's backend reachability, and
+    // `pendingOutbox` is what it has not yet got out. Nothing here is re-derived or guessed.
+    //
+    //   "disconnected" — the shell cannot reach the till engine (the reconnect loop is on it)
+    //   "offline"      — the engine cannot reach the server; the till keeps selling, and the
+    //                    bills are queued
+    //   "syncing"      — the server is back and the queue is draining
+    //   "online"       — reaching the server with nothing waiting
+    Q_PROPERTY(QString linkState READ linkState NOTIFY changed)
+    Q_PROPERTY(QString linkText READ linkText NOTIFY changed)
 
     // ── Config freshness (contracts v1.18.0) ─────────────────────────────────
     //
@@ -59,6 +86,8 @@ public:
     [[nodiscard]] bool engineOnline() const { return engineOnline_; }
     [[nodiscard]] int pendingOutbox() const { return pendingOutbox_; }
     [[nodiscard]] QString statusText() const;
+    [[nodiscard]] QString linkState() const;
+    [[nodiscard]] QString linkText() const;
 
     [[nodiscard]] bool configStale() const { return configStale_; }
     [[nodiscard]] bool authFailed() const { return authFailed_; }
