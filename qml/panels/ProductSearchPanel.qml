@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -164,24 +165,30 @@ Item {
                 Keys.onPressed: (event) => keys.handleFieldKey(event)
             }
 
-            // Scope toggle: list-search icon = "all" (sku+name+barcode); barcode icon =
-            // "barcode-only" (single indexed column — fast at 50k–300k SKU).
+            // Scope toggle: the SEARCH glyph = "all" (sku+name+barcode); the BARCODE glyph =
+            // "barcode-only" (single indexed column — fast at 50k–300k SKU). Both come from the
+            // one icon family (brief §B). They were a magnifier EMOJI and three pipe characters
+            // — two different fonts rendering two different things at two different weights
+            // next to each other, in the control a cashier looks at more than any other.
             AbstractButton {
                 id: scopeBtn
+                objectName: "search-scope-toggle"
                 implicitWidth: Theme.iconButton + Theme.unit
                 implicitHeight: Theme.iconButton + Theme.unit
                 hoverEnabled: true
                 onClicked: panel.scope = (panel.scope === "all" ? "barcode" : "all")
-                contentItem: Text {
-                    text: panel.scope === "barcode" ? "|||" : "\u{1F50E}"
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontBody
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Item {
+                    Icon {
+                        anchors.centerIn: parent
+                        name: panel.scope === "barcode" ? "barcode" : "search"
+                        color: Theme.text
+                        size: Theme.iconSm
+                    }
                 }
                 background: Rectangle {
-                    radius: Theme.radius; color: scopeBtn.down ? Theme.surfaceAlt : Theme.bg
+                    radius: Theme.radius
+                    color: scopeBtn.down ? Theme.controlPressed
+                           : (scopeBtn.hovered ? Theme.controlHover : Theme.control)
                     border.color: scopeBtn.hovered ? Theme.accent : Theme.border
                 }
                 ToolTip.text: panel.scope === "barcode"
@@ -243,17 +250,30 @@ Item {
                 font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall
             }
             Item { Layout.fillWidth: true }
+            // List/grid toggle: the glyph shows what you SWITCH TO, from the one icon family
+            // (it was a pair of box-drawing characters that depended on whichever font had
+            // them). The button carries a real control surface for the same reason the action
+            // bar's do: an outline on nothing does not read as something to press.
             AbstractButton {
                 id: modeBtn
+                objectName: "catalog-mode-toggle"
                 implicitWidth: Theme.iconButton; implicitHeight: Theme.iconButton
                 hoverEnabled: true
                 onClicked: panel.catalogMode = (panel.catalogMode === "list" ? "grid" : "list")
-                contentItem: Text {
-                    text: panel.catalogMode === "list" ? "▦" : "≣"
-                    color: Theme.text; font.pixelSize: Theme.fontBody
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                contentItem: Item {
+                    Icon {
+                        anchors.centerIn: parent
+                        name: panel.catalogMode === "list" ? "grid" : "list"
+                        color: Theme.text
+                        size: Theme.iconSm
+                    }
                 }
-                background: Rectangle { radius: Theme.radius; color: modeBtn.hovered ? Theme.surfaceAlt : "transparent"; border.color: Theme.border }
+                background: Rectangle {
+                    radius: Theme.radius
+                    color: modeBtn.down ? Theme.controlPressed
+                           : (modeBtn.hovered ? Theme.controlHover : Theme.control)
+                    border.color: modeBtn.hovered ? Theme.accent : Theme.border
+                }
                 ToolTip.text: panel.catalogMode === "list" ? qsTr("Switch to grid (touch tiles)")
                                                            : qsTr("Switch to list (keyboard density)")
                 ToolTip.visible: hovered

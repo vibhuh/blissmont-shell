@@ -84,15 +84,19 @@ test -f third_party/blissmont-contracts/proto/terminal/v1/terminal.proto && echo
 ## 2. Build the shell
 
 ```bash
-export VCPKG_ROOT="$HOME/vcpkg"
+# Configure. No hand-set paths: the preset's toolchain shim (cmake/VcpkgToolchain.cmake)
+# finds vcpkg, and cmake/QtPrefix.cmake finds the newest Qt 6.8+ under ~/Qt, /opt/Qt or
+# /usr/local/Qt. A fresh clone configures with this one line.
+cmake --preset linux-debug
 
-# Configure. CMAKE_PREFIX_PATH points CMake at the aqt Qt; the preset adds the vcpkg
-# toolchain. Drop the -D if Qt is already on CMAKE_PREFIX_PATH.
-cmake --preset linux-debug -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/gcc_64"
-
-# Build (GUI app + libshell + unit/integration test binaries).
+# Build (GUI app + libshell + unit/integration/QML test binaries).
 cmake --build --preset linux-debug
 ```
+
+Both finders stand aside when you tell them where things are, so nothing here is a
+lock-in: set `VCPKG_ROOT` (or `-DVCPKG_ROOT=...`) for a vcpkg outside the usual places,
+and `QT_ROOT_DIR`, `CMAKE_PREFIX_PATH` or `-DQt6_DIR=...` for a Qt outside them. Set
+`-DQT_PREFIX_ARCH=` (default `gcc_64`) for a non-x86-64 Qt build.
 
 **First configure is very slow.** vcpkg compiles abseil, protobuf, gRPC, openssl and
 GoogleTest from source — in **both** debug and release. On this 8-core / 16 GB laptop the
@@ -162,11 +166,41 @@ In a second terminal:
 ./build/linux-debug/src/blissmont-shell
 ```
 
-The shell **auto-connects to `localhost:50080`** on startup (`Main.qml`'s
-`Component.onCompleted: PosEngineBridge.connectToEngine()` — the default target is baked
-into `PosEngineBridge::connectToEngine`). No flag is needed when the engine is on the
-default port. To target a different address, change that default (it is the single source
-of the engine target) and rebuild.
+The shell **auto-connects to `localhost:50080`** on startup. No flag is needed when the
+engine is on the default port. To point it somewhere else — a second engine beside the one
+already on 50080, a till talking to a box on the counter — pass the address or set the
+environment variable; neither needs a rebuild:
+
+```bash
+./build/linux-debug/src/blissmont-shell --engine 127.0.0.1:50081
+BLISSMONT_ENGINE_TARGET=192.168.1.40:50080 ./build/linux-debug/src/blissmont-shell
+```
+
+The flag wins over the variable, and the variable over the default
+(`services/EngineTarget.*`). If the engine is down or goes away later, the shell retries
+with backoff and reloads its state on reconnect — the status line counts the attempts —
+so an engine restart no longer means relaunching the shell. The top-right badge shows
+**Till engine not connected** while that is going on.
+
+### What the connectivity badge reports
+
+One badge, top right, and it is about the SERVER, not the socket on this box:
+
+| Badge | Means |
+| --- | --- |
+| Online — synced | the engine is reaching the backend and the outbox is empty |
+| Online — *N* bills waiting to sync | the backend is reachable and the queue is draining |
+| Offline — *N* bills waiting to sync | the backend is unreachable; the till keeps selling |
+| Till engine not connected | the shell cannot reach the engine (reconnect is retrying) |
+
+All of it comes from the engine's own `SyncStatusChanged` (`online`, `pending`) — nothing
+is re-derived in the shell. **On the dev engine (`--backend fake`, the default) the badge
+will sit at "Offline — nothing waiting to sync" even though the fake backend is up:**
+`cmd/blissmont-engine` only starts `syncer.Run` — the loop that emits a live
+`SyncStatusChanged` — on the `--backend real` path, so the fake path's shell sees exactly
+one such event, the hydrate one, whose `online` is hard-coded `false`
+(`internal/engine/engine.go`). That is a dev-harness gap in rachis-core, not a shell one;
+kill and restart the engine to watch the badge move between its states for real.
 
 ### Automated round-trip proof (headless, no display)
 
@@ -192,12 +226,12 @@ pass against the live engine (`2 tests … PASSED`, ~25 ms).
 
 ## 5. What a successful run looks like
 
-- **Billing screen renders**: empty bill table, a focused scan field ("scan-is-home"), a
-  status line.
+- **Billing screen renders**: the brand mark leading the top bar, an empty bill table, a
+  focused scan field ("scan-is-home"), a status line.
 - **Config hydrated from the engine**: on connect the engine pushes `ConfigUpdated`, so the
   shell shows the store identity from the fake config (store **BlissMont Demo**, currency
-  **Rs**, returns/payouts enabled). The engine logs the connection; the shell's status line
-  goes connected.
+  **Rs**, returns/payouts enabled). The engine logs the connection; the shell's top-right
+  badge stops saying "Till engine not connected".
 - **Scan round-trips**: type `111` + Enter in the scan field → `scanItem` → engine →
   `CartUpdated` → a **Widget** line appears in the bill table — qty `1`, price `100.00`,
   line total `100.00`, and the running **Total** updates to **118.00** (100 + 18% GST) — and
@@ -222,11 +256,14 @@ full mirror). If a single file is throttled, kill aqt (`pkill -9 -f 'aqt install
 remove the partial (`rm -rf ~/Qt/6.8.3 /tmp/tmp*/`) and re-run — a fresh stream is usually
 fast.
 
-**CMake can't find Qt6 / `qmake` not found.** Pass `-DCMAKE_PREFIX_PATH=$HOME/Qt/6.8.3/gcc_64`
-to the configure step (or export `CMAKE_PREFIX_PATH`). The patch version must be `6.8.3`.
+**CMake can't find Qt6 / `qmake` not found.** `cmake/QtPrefix.cmake` searches `~/Qt/6.*`,
+`/opt/Qt/6.*` and `/usr/local/Qt/6.*` for the newest 6.8+ with a `gcc_64` build. If yours
+is elsewhere, or is built for another architecture, say so: `export QT_ROOT_DIR=...`, or
+`cmake --preset linux-debug -DQT_PREFIX_ARCH=<arch>`.
 
-**`VCPKG_ROOT` unset → toolchain file not found.** `export VCPKG_ROOT=$HOME/vcpkg` before
-configuring; the preset references `$env{VCPKG_ROOT}`.
+**vcpkg not found.** The shim checks `-DVCPKG_ROOT`, `$VCPKG_ROOT`,
+`$VCPKG_INSTALLATION_ROOT`, then `~/vcpkg`, `~/.vcpkg`, `/opt/vcpkg`, `/usr/local/vcpkg`,
+and names the clone + bootstrap commands if none of them has one.
 
 **vcpkg rebuilds deps from scratch every time.** Make sure `~/.cache/vcpkg/archives`
 persists between runs; deleting it (or changing `vcpkg.json`) forces the ~1h rebuild.

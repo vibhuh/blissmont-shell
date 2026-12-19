@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -71,22 +72,38 @@ Rectangle {
         anchors.margins: Theme.unit
         spacing: 0
 
-        // ── Column header ─────────────────────────────────────────────────────
-        RowLayout {
+        // ── Column header (brief §C) ──────────────────────────────────────────
+        // A BAND, not a row of hints: bold labels in the full text colour on a surface darker
+        // than the body rows (Theme.tableHeader — darker in BOTH palettes; see the token). It
+        // used to be muted 12px type on the same white as the rows, which read as a faint
+        // first row rather than as the key to four columns of figures a cashier reads aloud.
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            Layout.leftMargin: Theme.unit
-            Layout.rightMargin: Theme.unit
-            spacing: Theme.gap
-            Text { text: qsTr("#"); color: Theme.textMuted; Layout.preferredWidth: table.wNo; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall }
-            Text { text: qsTr("Item"); color: Theme.textMuted; Layout.fillWidth: true; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall }
-            Text { text: qsTr("Qty"); color: Theme.textMuted; Layout.preferredWidth: table.wQty; horizontalAlignment: Text.AlignRight; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall }
-            Text { text: qsTr("Rate"); color: Theme.textMuted; Layout.preferredWidth: table.wRate; horizontalAlignment: Text.AlignRight; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall }
-            Text { text: qsTr("Amount"); color: Theme.textMuted; Layout.preferredWidth: table.wAmount; horizontalAlignment: Text.AlignRight; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSmall }
-            Item { Layout.preferredWidth: table.wVoid }
-        }
+            Layout.preferredHeight: 32
+            color: Theme.tableHeader
+            radius: Theme.radiusSmall
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+            component HeaderLabel: Text {
+                color: Theme.tableHeaderText
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSmall
+                font.bold: true
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.unit
+                anchors.rightMargin: Theme.unit
+                spacing: Theme.gap
+                HeaderLabel { text: qsTr("#"); Layout.preferredWidth: table.wNo }
+                HeaderLabel { text: qsTr("Item"); Layout.fillWidth: true }
+                HeaderLabel { text: qsTr("Qty"); Layout.preferredWidth: table.wQty; horizontalAlignment: Text.AlignRight }
+                HeaderLabel { text: qsTr("Rate"); Layout.preferredWidth: table.wRate; horizontalAlignment: Text.AlignRight }
+                HeaderLabel { text: qsTr("Amount"); Layout.preferredWidth: table.wAmount; horizontalAlignment: Text.AlignRight }
+                Item { Layout.preferredWidth: table.wVoid }
+            }
+        }
 
         ListView {
             id: list

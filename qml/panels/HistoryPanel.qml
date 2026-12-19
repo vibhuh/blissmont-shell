@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -12,6 +13,27 @@ import Blissmont.Shell
 // binds the recent rows / detail to the bridge.
 Item {
     id: root
+
+    // The ONE recalled-bill row, as a NAMED type so the list's Enter handler can cast
+    // ListView.currentItem to it (see reprintCurrent below).
+    component BillRow: ListRow {
+        id: billRow
+        required property int index
+        required property string receiptNo
+        required property string total
+        required property string settledAt
+        required property string customerLabel
+        required property bool provisional
+        width: ListView.view ? ListView.view.width : 0
+        selected: ListView.isCurrentItem
+        title: billRow.receiptNo + (billRow.provisional ? "  ·  " + qsTr("provisional") : "")
+        subtitle: billRow.customerLabel + (billRow.settledAt ? "  ·  " + billRow.settledAt : "")
+        rightValue: Format.money(billRow.total)
+        onClicked: {
+            recentList.currentIndex = billRow.index
+            hvm.openDetail(billRow.receiptNo)   // click → view-only detail
+        }
+    }
 
     // Raised when the cashier starts a return from a recalled bill; ItemPanel forwards it to
     // BillingScreen to flip the context to the (already-built) return panel.
@@ -141,30 +163,20 @@ Item {
             keyNavigationEnabled: true
 
             // The fast path: arrow to a bill, Enter reprints it instantly as a DUPLICATE.
-            Keys.onReturnPressed: if (currentItem) root.doReprint(currentItem.receiptNo)
-            Keys.onEnterPressed: if (currentItem) root.doReprint(currentItem.receiptNo)
+            // currentItem is a QQuickItem to the tooling, so it is cast to the delegate's own
+            // type before its receipt is read — otherwise a renamed role turns Enter into a
+            // key that quietly does nothing, and nothing but a cashier would notice.
+            Keys.onReturnPressed: recentList.reprintCurrent()
+            Keys.onEnterPressed: recentList.reprintCurrent()
+            function reprintCurrent() {
+                const row = recentList.currentItem as BillRow
+                if (row) root.doReprint(row.receiptNo)
+            }
 
             // The ONE list row (components/ListRow.qml): receipt no over customer·time, total
             // centered against the whole block. `receiptNo` stays a row property so the list's
             // Enter handler (reprint the highlighted bill) can read currentItem.receiptNo.
-            delegate: ListRow {
-                id: billRow
-                required property int index
-                required property string receiptNo
-                required property string total
-                required property string settledAt
-                required property string customerLabel
-                required property bool provisional
-                width: ListView.view ? ListView.view.width : 0
-                selected: ListView.isCurrentItem
-                title: billRow.receiptNo + (billRow.provisional ? "  ·  " + qsTr("provisional") : "")
-                subtitle: billRow.customerLabel + (billRow.settledAt ? "  ·  " + billRow.settledAt : "")
-                rightValue: Format.money(billRow.total)
-                onClicked: {
-                    recentList.currentIndex = billRow.index
-                    hvm.openDetail(billRow.receiptNo)   // click → view-only detail
-                }
-            }
+            delegate: BillRow {}
 
             Text {
                 anchors.centerIn: parent

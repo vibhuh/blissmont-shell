@@ -58,10 +58,13 @@ jobs:
           restore-keys: |
             vcpkg-archives-${{ runner.os }}-
 
+      # No -DCMAKE_PREFIX_PATH and no VCPKG_ROOT export: cmake/QtPrefix.cmake reads
+      # QT_ROOT_DIR (set by install-qt-action) and the preset's toolchain shim reads
+      # VCPKG_INSTALLATION_ROOT (set by the runner image). CI configures with the SAME
+      # one line a developer types, so a path that only CI sets cannot drift from the
+      # path a clone needs.
       - name: Configure (vcpkg manifest → protobuf/grpc/gtest)
-        run: |
-          export VCPKG_ROOT="${VCPKG_INSTALLATION_ROOT}"
-          cmake --preset linux-release -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}"
+        run: cmake --preset linux-release
 
       # Save now (deps are built) regardless of how Build/Test go, skipping the
       # upload when the restore was an exact hit (nothing new to store).
@@ -75,5 +78,16 @@ jobs:
       - name: Build
         run: cmake --build --preset linux-release
 
-      - name: Test (unit; integration self-skips without BLISSMONT_ENGINE_TARGET)
-        run: ctest --test-dir build/linux-release --output-on-failure
+      # --no-tests=error: an empty suite is a broken build, not a pass.
+      - name: Test (unit + QML; integration self-skips without BLISSMONT_ENGINE_TARGET)
+        run: ctest --test-dir build/linux-release --no-tests=error --output-on-failure
+
+      # The QML half of the codebase gets its own compiler. It is clean, and a warning
+      # here has already caught one real defect (a binding to a non-property that made
+      # the config-staleness badge unreachable), so it is a gate and not a report.
+      - name: Lint QML
+        run: |
+          cmake --build build/linux-release --target shell_qmllint 2>&1 | tee qmllint.log
+          if grep -qE '^(Warning|Error|Info|Hint):' qmllint.log; then
+            echo "::error::qmllint is not clean"; exit 1
+          fi

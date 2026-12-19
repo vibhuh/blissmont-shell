@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Blissmont.Shell
@@ -24,6 +25,7 @@ Rectangle {
     function neg(v) { return (v && v !== "" && v !== "0.00") ? "−" + Format.money(v) : Format.money(v) }
 
     component Cell: RowLayout {
+        id: cell
         property string label: ""
         property string value: ""
         property color valueColor: Theme.text
@@ -31,16 +33,16 @@ Rectangle {
         Layout.fillWidth: true
         spacing: Theme.unit
         Text {
-            text: label
+            text: cell.label
             color: Theme.textMuted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
         }
         Item { Layout.fillWidth: true }
         Text {
-            text: value
-            color: valueColor
-            font.family: mono ? Theme.monoFamily : Theme.fontFamily
+            text: cell.value
+            color: cell.valueColor
+            font.family: cell.mono ? Theme.monoFamily : Theme.fontFamily
             font.pixelSize: Theme.fontBody
             horizontalAlignment: Text.AlignRight
         }

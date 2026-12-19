@@ -2,13 +2,18 @@ import QtQuick
 import QtQuick.Layouts
 import Blissmont.Shell
 
-// components/StatusLine.qml — inline transient feedback + connection indicator (UX §2).
+// components/StatusLine.qml — inline transient feedback (UX §2).
 // No popups for status; this single line carries item-not-found, rejections, settle results.
+//
+// It used to open with a connectivity dot and sentence as well, bound to the same
+// ConnectionService.connected as the top bar's — the identical fact in two places, so a
+// cashier checking whether the till was online had two things to look at and no way to tell
+// which was authoritative, and a change to one state machine had two surfaces to keep honest.
+// Connectivity is the top bar's job now (components/ConnectionBadge.qml); this line is for
+// what just happened.
 Rectangle {
     id: bar
     property string message: ""
-    property string connectionText: ""
-    property bool online: false
 
     // Config freshness (contracts v1.18.0). Empty configWarning = nothing to say;
     // the badge takes no space at all in the healthy case, so the normal status line
@@ -25,17 +30,6 @@ Rectangle {
         anchors.rightMargin: Theme.pad
         spacing: Theme.gap
 
-        Rectangle {
-            width: 10; height: 10; radius: 5
-            color: bar.online ? Theme.ok : Theme.danger
-        }
-        Text {
-            text: bar.connectionText
-            color: Theme.textMuted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontBody
-        }
-        Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 16; color: Theme.border }
         Text {
             Layout.fillWidth: true
             text: bar.message
@@ -66,7 +60,7 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 6
                 Rectangle {
-                    width: 8; height: 8; radius: 4
+                    implicitWidth: 8; implicitHeight: 8; radius: 4
                     color: Theme.warn
                 }
                 Text {

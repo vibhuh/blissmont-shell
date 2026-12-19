@@ -11,6 +11,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QQmlEngine>
 #include <QList>
 #include <QString>
 
@@ -20,6 +21,11 @@ namespace blissmont::models {
 
 class OperatorModel : public QAbstractListModel {
     Q_OBJECT
+    // Registered as an ANONYMOUS QML type: it is never instantiated from QML, only reached
+    // through a property on the bridge (PosEngineBridge.operators). Unregistered, the QML tooling
+    // cannot see the type at all: every binding through that property reads as "unresolved
+    // type", and a real mistake — a renamed role, a typo'd property — hides in that noise.
+    QML_ANONYMOUS
     // Exposed so QML can gate the Begin-Day "commissioned" state on the operator count
     // (a bare QAbstractListModel has no `count` in QML). Emits countChanged on reset/clear.
     Q_PROPERTY(int count READ count NOTIFY countChanged)

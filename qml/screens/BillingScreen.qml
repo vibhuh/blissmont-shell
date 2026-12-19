@@ -1,5 +1,5 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Blissmont.Shell
 
@@ -35,10 +35,38 @@ Item {
         }
     }
 
-    readonly property bool cartActive: {
-        var s = PosEngineBridge.summary.status
-        return s === "active" || s === "tendering"
-    }
+    // Does the bill hold at least one LINE — an item or a sundry line? This is the one
+    // question the action bar's gating and the exit guard both ask, and it is answered from
+    // the engine's own count (CartUpdated.item_count = Σ lines, sundry lines included) rather
+    // than from the cart STATUS.
+    //
+    // It used to be derived from the status ("active" or "tendering"), which was wrong in both
+    // directions: a RESUMED held cart reports status "held" with a full basket, so Charge,
+    // Hold, Discount and Void were all dead on a bill the cashier had just recalled; and the
+    // status says nothing about the one case the gating has to get right, which is whether
+    // there is anything to charge for.
+    readonly property bool billHasLines: PosEngineBridge.summary.itemCount > 0
+
+    // True while something SCREEN-MODAL is up: the exit confirmation, the sale-completed card,
+    // the weighing popup, or one of the full-screen workflows (EOD / Begin Day / Close Shift /
+    // Settings). The window's Esc shortcut stands down while it is — see Main.qml.
+    //
+    // Why this exists: a window-level Shortcut is matched by Qt BEFORE the key reaches any
+    // item, so the shell's "Esc returns the right panel home" shortcut was swallowing Escape
+    // for every overlay in the shell. Each of them has a Keys.onEscapePressed handler and not
+    // one of them could ever run: the exit card said "Stay (Esc)" and Esc did nothing, and the
+    // same was true of the supervisor dialog, the scale popup and all three workflows. Found
+    // on the till, not in a test — a shortcut that wins silently leaves no other trace.
+    readonly property bool modalOpen: exitGuard.confirming
+                                      || saleComplete.visible
+                                      || scalePopup.active
+                                      || screen.workflow !== ""
+
+    // The operator the engine named on the open shift, and the shift itself. Carried for the
+    // exit record (brief §D) — ShiftStateChanged has always included the cashier and the shell
+    // was dropping it on the floor.
+    property string cashierName: ""
+    property string shiftId: ""
 
     // Tier 3.3 — the status bar reports terminal STATE, not validation errors. Ready /
     // Scanning / Tender required / Sale completed (+ the connectivity dot in StatusLine).
@@ -51,7 +79,7 @@ Item {
         if (screen.justCompleted)              return qsTr("Sale completed")
         if (screen.navState === "tender")      return qsTr("Tender required")
         if (vm.scanText.trim() !== "")         return qsTr("Scanning…")
-        if (screen.cartActive)                 return qsTr("Building bill")
+        if (screen.billHasLines)               return qsTr("Building bill")
         return qsTr("Ready · scan a barcode or search")
     }
 
@@ -98,16 +126,22 @@ Item {
     // Single action handler — backs the ActionBar buttons, the Tasks launcher items, and
     // Main.qml's global F-keys (one path, so button and key stay in lockstep).
     function doAction(name) {
+        // Every bar action also has an F-key (Main.qml), and the keys reached this function
+        // directly: F12 on an empty bill opened the tender panel that the greyed-out Charge
+        // button was refusing, F3 voided nothing, F7 held nothing. One gate, asked here, so
+        // the key can do exactly what its own button can — and says why when it cannot.
+        var why = actionBar.refusal(name)
+        if (why !== "") { screen.notify(why); return }
+
         switch (name) {
         // ── Bill-scoped action bar (brief §4) ──
         case "charge":   screen.navState = "tender"; break
         case "hold":     screen.navState = "suspend"; break
         case "discount": screen.navState = "billdiscount"; break
         case "sundry":   screen.navState = "sundry"; break
-        case "print":
-            if (screen.lastReceiptNo !== "") PosEngineBridge.reprintBill(screen.lastReceiptNo)
-            else screen.notify(qsTr("No settled bill to print yet"))
-            break
+        // Reachable only when a settled bill exists — the gate above has already refused
+        // and explained the empty case.
+        case "print":    PosEngineBridge.reprintBill(screen.lastReceiptNo); break
         case "clear":    PosEngineBridge.voidCart(); screen.navState = "item"; break  // Void
         case "tasks":    screen.openTasks(); break
         // ── Tasks launcher items (brief §5) ──
@@ -133,6 +167,10 @@ Item {
             // X-report is a server-side management surface; there is no terminal command for it.
             screen.notify(qsTr("X Report — view on the management surface (server-side)"))
             break
+        // ── Leaving the shell (brief §D) ──
+        // Always through the guard, never a direct Qt.quit(): the window's own close button
+        // calls the same request() and must not be able to take a different route.
+        case "exit":     exitGuard.request(); break
         // ── Other nav (returns seam, customer select, home) ──
         case "return":   screen.navState = "return"; break
         case "customer": screen.navState = "customer"; break
@@ -171,9 +209,13 @@ Item {
             screen.notify(qsTr("Z Report blocked — close the open shift first (%1)")
                           .arg(openShiftIds.length))
         }
-        // Project the engine's real shift state into the top bar (R1.5).
-        function onShiftStateChanged(shiftId, status) {
+        // Project the engine's real shift state into the top bar (R1.5). The cashier and the
+        // shift id are kept for the exit record, which has to name WHO left and what they left
+        // open — the engine is the only source for either.
+        function onShiftStateChanged(shiftId, status, cashierName) {
             screen.shiftStatus = status
+            screen.shiftId = shiftId
+            screen.cashierName = cashierName
             screen.maybeAutoOpenSingle()   // SINGLE: re-arm/close the auto Open-Register prompt
         }
     }
@@ -209,8 +251,8 @@ Item {
             registerName: ConfigService.registerName
             billNo: PosEngineBridge.summary.nextReceiptNo
             shiftState: screen.shiftLabel
-            online: ConnectionService.connected
-            connectionText: ConnectionService.statusText
+            // No connectivity bindings: the badge reads ConnectionService itself, because
+            // what it reports (server reachability + outbox) is not a fact this screen holds.
         }
 
         // ── Zones 2 + 3: left (bill/customer/totals) | right (swapping panel) ──
@@ -276,29 +318,56 @@ Item {
             }
         }
 
-        // ── Transient feedback strip ──────────────────────────────────────────
+        // ── Zone 4: bottom action bar ─────────────────────────────────────────
+        ActionBar {
+            id: actionBar
+            Layout.fillWidth: true
+            billHasLines: screen.billHasLines
+            canReprint: screen.lastReceiptNo !== ""
+            shiftOpen: screen.shiftStatus === "open"
+            onTriggered: (name) => screen.doAction(name)
+        }
+
+        // ── Status bar — the LAST row of the screen (brief §C) ────────────────
+        // It sits BENEATH the button panel, not between the workspace and the buttons. The
+        // buttons are reached by hand and by F-key all day; the status line is read. Putting
+        // the read-only strip between the work and the controls split the thing the cashier
+        // touches away from the thing they are working on, and it is the row that can be
+        // ignored — so it goes at the edge, where the eye returns to it rather than crosses it.
         StatusLine {
             Layout.fillWidth: true
             // State-first (Tier 3.3): a transient notice (settle result / rejection / op hint)
             // overlays the steady terminal state, then fades back to it.
             message: screen.notice !== "" ? screen.notice : screen.terminalState
-            connectionText: ConnectionService.statusText
-            online: ConnectionService.connected
             // Empty unless the engine has declared the config stale — so this costs
             // nothing on a healthy till and is impossible to miss on an unhealthy one.
             configWarning: ConnectionService.configStatusText
         }
+    }
 
-        // ── Zone 4: bottom action bar ─────────────────────────────────────────
-        ActionBar {
-            id: actionBar
-            Layout.fillWidth: true
-            cartActive: screen.cartActive
-            canReprint: screen.lastReceiptNo !== ""
-            shiftOpen: screen.shiftStatus === "open"
-            onTriggered: (name) => screen.doAction(name)
+    // ── The guarded way out (brief §D) ───────────────────────────────────────
+    // ONE object behind both exits: the Tasks → Exit item and Main.qml's window-close handler
+    // call exitGuard.request() and nothing else. A bill in progress is refused on the status
+    // line; otherwise the cashier confirms, the exit is recorded, and the window closes —
+    // leaving the shift open and the engine running.
+    ExitGuard {
+        id: exitGuard
+        billHasLines: screen.billHasLines
+        cashierName: screen.cashierName
+        shiftId: screen.shiftId
+        onRefused: (reason) => screen.notify(reason)
+        onAccepted: {
+            // Who left, and when. The terminal contract has no command for this, so it is
+            // written to the till's own log (services/AuditService) — see that file for what
+            // that does and does not amount to.
+            AuditService.recordShellExit(screen.cashierName, screen.shiftId)
+            screen.closeRequested()
         }
     }
+    // Raised when the guard has cleared an exit; Main.qml owns the window and closes it.
+    signal closeRequested()
+    // Entry point for the window's own close button (× / Alt+F4).
+    function requestExit() { exitGuard.request() }
 
     // ── Post-settle confirmation overlay (brief §2) ──────────────────────────────
     // Sits above every zone; shown by the orderSettled handler. On dismiss it re-focuses the
